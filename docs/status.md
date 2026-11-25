@@ -4,7 +4,7 @@
 
 The local `improve/efficiency-audit` branch starts at Simpler v2 `12ca4f0`.
 The [audit](research/efficiency-audit-2026-11-24.md) records findings from
-35 GPT-6.2 Sol xhigh agents, with ranked changes and isolated QA evidence.
+36 GPT-6.2 Sol xhigh agents, with ranked changes and isolated QA evidence.
 
 - With the outgoing preview stalled, the combined Hold trial shortened
   the time to the last observed old-publisher RTSP packet from 4.11

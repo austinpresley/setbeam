@@ -13,7 +13,7 @@ This audit uses checked source paths, isolated measurements on Austin's Mac,
 and proposals with explicit verification gates. The run treats display and
 camera inputs as peers. The largest measurements use synthetic media. Field
 qualification still belongs in [hardware tests](../hardware-tests.md).
-Thirty-five GPT-6.2 Sol xhigh agents contributed across waves of up to three.
+Thirty-six GPT-6.2 Sol xhigh agents contributed across waves of up to three.
 
 ## First implementation sequence
 
@@ -777,10 +777,15 @@ and keep the compressed private relay as a fallback where needed.
   [Inventory](../../Sources/SetbeamCore/NetworkAddress.swift#L50)
 - **Version chat history per admitted viewer.** Polling fetches the whole
   history every two seconds with chat open and every five with it closed.
-  Native chat computes a full projection every second. A synthetic
-  100-message history with 500-character messages and two reactions per
-  row serialized to 84,129 bytes, about 144 MiB per hour per open browser
-  with an unchanged history and no cache. Return an unchanged response
+  Native chat computes a full projection every second. Encoding a
+  full synthetic history using the checkout's Swift types produced
+  84,717 bytes. It used 100 messages of 500 ASCII bytes, 99 replies,
+  17 recurring authors and two reaction types per row. At two seconds
+  per poll, that is 145.4 MiB/hour per browser for unchanged bodies.
+  Over 31 batches of ten calls, projection plus JSON used 0.543 ms
+  median thread CPU per call and 0.575 ms p95. Projection alone used
+  0.028 ms median. This standalone result covers the data work before
+  lock wait, sockets and browser processing. Return an unchanged response
   with admission checked, or piggyback a change version on a pass-scoped
   heartbeat. Increment it for posts, edits to reaction state, moderation,
   deletion and attachment expiry. Retain a full snapshot path for old
@@ -1012,6 +1017,34 @@ Repeat current 3, 6 and 12 Mb/s at source size to separate bitrate from
 decoder work. Evaluate fine Capture One text beside moving camera inputs
 and verify private fidelity. Lowering frame rate alone leaves dimensions
 and the bitrate allowance in place. [Audience contract](../../Sources/SetbeamCore/MediaOutputContract.swift#L37)
+
+Three 16-second laps per arm used one paced synthetic
+4K30 source and the packaged software-decode / VideoToolbox-encode
+path. The 1080p arm added software scaling. All nine runs held about
+30 fps, showed the expected dimensions and Baseline H.264 with stereo
+Opus, and retained the same advancing private source.
+
+| Audience arm | Publisher CPU, one core | Publisher footprint | MediaMTX publication ingress |
+| --- | ---: | ---: | ---: |
+| 4K, requested 6 Mb/s | 19.31% | 132.95 MiB | 5.25 Mb/s |
+| 1080p, requested 6 Mb/s | 34.65% | 70.47 MiB | 4.36 Mb/s |
+| 4K, requested 3 Mb/s | 18.92% | 132.95 MiB | 4.52 Mb/s |
+
+At the same requested rate, 1080p used 47% less publisher memory and
+17% less measured publication ingress, with 79% more publisher CPU
+in this software-scaling trial. Lower-resolution viewing can save
+receiver work. Choose the host path with its actual scaling cost, and
+test source detail before offering the change as a quality setting.
+These ingress counts describe one synthetic moving input and one
+publication, before distribution to viewers.
+
+A separate packet capture on the final lap counted 5.01, 4.18 and
+4.31 Mb/s of H.264 video across 7.9 media seconds per arm, with about
+0.12 Mb/s of Opus in each. The 4K Light result exceeded its 3 Mb/s
+request in actual compressed video bytes. Use measured encoder output
+and viewer transport before relying on the nominal setting as a LAN
+budget. The fixture measures generated motion. Test fine display text,
+camera motion and wireless capacity separately.
 
 Quality changes restart one publisher and viewers rebuild their peers on
 the new revision. Time each stage through first displayed frame during
