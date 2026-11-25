@@ -1,5 +1,42 @@
 # Setbeam status
 
+## Efficiency audit, 2026-11-24
+
+The local `improve/efficiency-audit` branch starts at Simpler v2 `12ca4f0`.
+The [audit](research/efficiency-audit-2026-11-24.md) records findings from
+35 GPT-6.2 Sol xhigh agents, with ranked changes and isolated QA evidence.
+
+- With the outgoing preview stalled, the combined Hold trial shortened
+  the time to the last observed old-publisher RTSP packet from 4.11
+  seconds to 86 ms. Sample
+  and simulated Pyro H checks decoded the held picture and silent PCM,
+  kept private playback, and restored decoded video and audio on the same
+  credential after Resume. Stop also benefited from off-main preview
+  retirement.
+- Starting browser join on the first accepted state cut median first
+  picture from 2.29 to 0.64 seconds in Chrome and from 2.50 to 0.69 in
+  desktop WebKit. The guarded path also passed the real Chrome Ask first
+  check and 85 Node cases, including the existing suite.
+- A validated packet-capacity reservation cut matched-cadence 4K app
+  footprint from 814 to 125 MiB. An isolated reserve-only pipe validated
+  all 36,000 frames in 20 minutes. Five concurrent 4K media processes used
+  66.4% of one core in the current path and 17.0% in the VideoToolbox
+  trial. Hardware startup and midstream software fallback need product
+  integration and format qualification.
+
+The final stock `scripts/check.sh` passed with matching Simpler v2 helpers.
+It ran 380 XCTest cases with two opt-in skips, 39 Python checks, 87 Node
+checks and ten media probes. The two-hour generated 4K repeat passed with
+two Chrome viewers, simulated stalls, Hold and Resume, and Stop leaving
+private frames advancing. It peaked at 840.8 MiB in the headless host.
+First and final quarter means were 654.2 and 626.0 MiB. The first attempt
+hit the memory-growth guard. The repeat sampled a full minute of warm-up
+and kept the same thresholds. All 29 tracked media processes exited.
+
+The prototypes live in ignored lab copies. The [audit](research/efficiency-audit-2026-11-24.md)
+records the stock fixture retries and remaining physical device checks.
+Local evidence is in `build/logs/efficiency-audit/`.
+
 ## Simpler v2 implementation, 2026-11-24
 
 Austin approved all six Simpler v2 changes ("Do all"). Three open questions
