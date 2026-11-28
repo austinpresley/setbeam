@@ -84,6 +84,26 @@ public struct NetworkAddress: Hashable, Identifiable, Sendable {
         }
     }
 
+    /// Check whether the peer is one of this Mac's eligible viewing addresses.
+    /// Remote peers can skip the Wi-Fi, router, and interface metadata lookup.
+    static func ownsViewingAddress(_ address: String) -> Bool {
+        var candidate = in_addr()
+        guard inet_pton(AF_INET, address, &candidate) == 1 else { return false }
+
+        var interfaces: UnsafeMutablePointer<ifaddrs>?
+        // Keep the full inventory as a fallback if the fast check cannot enumerate.
+        guard getifaddrs(&interfaces) == 0 else { return available().contains { $0.address == address } }
+        defer { freeifaddrs(interfaces) }
+        var cursor = interfaces
+        while let current = cursor {
+            defer { cursor = current.pointee.ifa_next }
+            guard let raw = current.pointee.ifa_addr, raw.pointee.sa_family == UInt8(AF_INET) else { continue }
+            let localAddress = raw.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
+            if localAddress == candidate.s_addr { return available().contains { $0.address == address } }
+        }
+        return false
+    }
+
     private static func interfaceConfiguration() -> (routers: [String: [String: String]], inactive: Set<String>) {
         let patterns = ["^State:/Network/Service/[^/]+/IPv4$", "^State:/Network/Interface/[^/]+/Link$"]
         guard let store = SCDynamicStoreCreate(nil, "Setbeam viewing network" as CFString, nil, nil),

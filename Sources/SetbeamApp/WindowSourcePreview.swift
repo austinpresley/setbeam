@@ -157,8 +157,8 @@ struct WindowSourceThumbnail: View {
     var body: some View {
         ZStack {
             MonitorStyle.stage
-            if monitored, pictureReady, let picture = player.picture {
-                PictureView(picture: picture)
+            if monitored, pictureReady, player.pictureSize != nil {
+                PictureView(player: player)
             } else if !monitored, let image = previews.images[window.identity] {
                 Image(decorative: image, scale: 2).resizable().scaledToFit()
             } else {

@@ -887,6 +887,7 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
                 guard !shuttingDown else { return }
                 commitSourceSelection(candidate, source: chosen, address: address, remember: remember)
                 try await refreshSelectedSourcePlayback()
+                guard !shuttingDown else { return }
                 if state.sharing && !stoppingSharing, let pending = audienceControl.pending, pending == .hold {
                     audienceControl.complete(state)
                 }
@@ -929,7 +930,7 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
         }
     }
     private func commitSourceSelection(_ candidate: SourceSetup, source: VideoSource, address: String?, remember: Bool) {
-        localPlayer.stop()
+        localPlayer.stop(retireInBackground: true)
         nativePreviewPlaying = false; sourceHasAudio = false
         readiness = SetupReadiness(); setupConfirmed = false; lastFrameAt = nil; connectedAt = Date()
         rememberFailed = false
@@ -940,6 +941,9 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
     }
 
     private func refreshSelectedSourcePlayback() async throws {
+        // Let the UI present the new source while its predecessor's reader exits.
+        await localPlayer.waitForRetirement()
+        guard !shuttingDown else { return }
         let destination = await runtime.incomingDestination()
         let localURL = await runtime.localRTSP()
         let snapshot = await runtime.snapshot()
@@ -1755,9 +1759,12 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
         rejoinAttempt?.revoke()
         shuttingDown = true; pollTask?.cancel(); runtimeUpdates?.cancel(); sourceBrowser.stop(); observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         if let displayObserver { NotificationCenter.default.removeObserver(displayObserver) }
-        floating.close(); sourceDisplayPointers.close(); joinCodeWindow.close(); joinRequests.close(); localPlayer.stop(); stopAudiencePreview(); gateway.stop(); retireLocalAddress(); sharingPower.hold(false); displayPower.hold(false)
+        floating.close(); sourceDisplayPointers.close(); joinCodeWindow.close(); joinRequests.close()
+        localPlayer.stop(retireInBackground: true); stopAudiencePreview()
+        gateway.stop(); retireLocalAddress(); sharingPower.hold(false); displayPower.hold(false)
         SessionLog.shared.record("app.quit", ["sharing": state.sharing])
         await runtime.shutdown()
+        await localPlayer.waitForRetirement()
         await audiencePlayer.waitForRetirement()
         apply(await runtime.snapshot())
     }

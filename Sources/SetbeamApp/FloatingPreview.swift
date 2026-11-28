@@ -188,7 +188,7 @@ import SwiftUI
         imagePlane.addSubview(pictureView); addSubview(imagePlane)
         addSubview(pointers)
         recovery.frame = bounds; recovery.autoresizingMask = [.width, .height]; addSubview(recovery)
-        frames = model.localPlayer.$picture.sink { [weak self] picture in
+        frames = model.localPlayer.pictures.sink { [weak self] picture in
             guard let self else { return }
             let previous = self.picture?.size; self.picture = picture
             self.pictureView.show(picture)

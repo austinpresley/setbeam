@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 import SetbeamCore
 @testable import SetbeamApp
 
@@ -217,6 +218,12 @@ final class PreviewPlaybackTests: XCTestCase {
             while player.diagnostics.presentedFrames < 12 && Date() < playbackDeadline { try await Task.sleep(nanoseconds: 50_000_000) }
             let before = player.diagnostics
             XCTAssertGreaterThanOrEqual(before.presentedFrames, 12)
+            var deliveredPictures = 0
+            var modelChanges = 0
+            let pictures = player.pictures.dropFirst().sink { picture in
+                if picture != nil { deliveredPictures += 1 }
+            }
+            let model = player.objectWillChange.sink { modelChanges += 1 }
             let started = ContinuousClock.now
             var errors: [Double] = []
             for _ in 0..<50 {
@@ -229,6 +236,10 @@ final class PreviewPlaybackTests: XCTestCase {
             XCTAssertEqual(after.width, 1280); XCTAssertEqual(after.height, 720)
             XCTAssertEqual(after.sourceFPS, 24, accuracy: 0.05)
             XCTAssertGreaterThan(after.presentedFrames - before.presentedFrames, 45)
+            XCTAssertEqual(deliveredPictures, after.presentedFrames - before.presentedFrames)
+            XCTAssertEqual(modelChanges, 0, "Advancing same-size frames must not invalidate SwiftUI layout.")
+            pictures.cancel()
+            model.cancel()
             XCTAssertLessThan(try XCTUnwrap(errors.max()), 0.08, "Native presentation must remain near the shared A/V clock after RTSP probing settles.")
             XCTAssertLessThanOrEqual(after.videoQueueFrames, PreviewInbox.maximumVideoFrames)
             XCTAssertNotNil(player.freshPicture(for: generation))

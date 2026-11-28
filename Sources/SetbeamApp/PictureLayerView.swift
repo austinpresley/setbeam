@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Combine
 import SwiftUI
 
 /// One IOSurface-backed frame and its pixel-aspect-correct display size.
@@ -180,8 +181,23 @@ extension AVSampleBufferVideoRenderer: PictureLayerRenderer {
 
 /// The aspect-fit picture for SwiftUI windows and sheets.
 struct PictureView: NSViewRepresentable {
-    let picture: PreviewPicture
+    let player: NativePreview
+
+    final class Coordinator {
+        weak var player: NativePreview?
+        var frames: AnyCancellable?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> PictureLayerView { PictureLayerView() }
-    func updateNSView(_ view: PictureLayerView, context: Context) { view.show(picture) }
-    static func dismantleNSView(_ view: PictureLayerView, coordinator: ()) { view.show(nil) }
+    func updateNSView(_ view: PictureLayerView, context: Context) {
+        let coordinator = context.coordinator
+        guard coordinator.player !== player else { return }
+        coordinator.player = player
+        coordinator.frames = player.pictures.sink { [weak view] in view?.show($0) }
+    }
+    static func dismantleNSView(_ view: PictureLayerView, coordinator: Coordinator) {
+        coordinator.frames = nil
+        view.show(nil)
+    }
 }

@@ -69,8 +69,8 @@ struct DisplaySourceThumbnail: View {
     var body: some View {
         ZStack {
             Color(nsColor: .textBackgroundColor)
-            if monitored, pictureReady, let picture = player.picture {
-                PictureView(picture: picture)
+            if monitored, pictureReady, player.pictureSize != nil {
+                PictureView(player: player)
             } else if !monitored, let image = previews.images[display.id] {
                 Image(decorative: image, scale: 2).resizable().scaledToFit()
             } else {

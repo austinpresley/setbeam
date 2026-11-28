@@ -634,7 +634,7 @@ public final class ViewerGateway: @unchecked Sendable {
     private func isLocal(_ connection: NWConnection) -> Bool {
         let host: String
         if case .hostPort(let endpoint, _) = connection.endpoint { host = String(describing: endpoint) } else { host = "" }
-        return host == "127.0.0.1" || host == "::1" || NetworkAddress.available().contains { $0.address == host }
+        return host == "127.0.0.1" || host == "::1" || NetworkAddress.ownsViewingAddress(host)
     }
 
     /// Issues or resumes a browser session. The response carries only that session's own status.

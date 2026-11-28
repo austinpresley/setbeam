@@ -28,13 +28,17 @@ static int write_all(const uint8_t *data, size_t length) {
     while (length && !stopping) { ssize_t count=write(STDOUT_FILENO,data,length); if(count<=0)return -1; data+=count;length-=count; }
     return stopping ? -1 : 0;
 }
-static int record(int kind, int flags, int64_t pts, int64_t duration, int width, int height,
-                  int channels, int rate, AVRational aspect, int matrix, const uint8_t *data, size_t size) {
+static int record_header(int kind, int flags, int64_t pts, int64_t duration, int width, int height,
+                         int channels, int rate, AVRational aspect, int matrix, size_t size) {
     uint8_t header[HEADER_BYTES]={ 'S','B','P','F',1,0,0,0 }; header[6]=(uint8_t)kind;
     le32(header+8,(uint32_t)size); le32(header+12,flags);le64(header+16,pts);le64(header+24,duration);
     le32(header+32,width);le32(header+36,height);le32(header+40,channels);le32(header+44,rate);
     le32(header+48,aspect.num);le32(header+52,aspect.den);le32(header+56,kind==VIDEO?1:kind==AUDIO?2:0);le32(header+60,matrix);
-    if(write_all(header,sizeof(header))<0)return -1;
+    return write_all(header,sizeof(header));
+}
+static int record(int kind, int flags, int64_t pts, int64_t duration, int width, int height,
+                  int channels, int rate, AVRational aspect, int matrix, const uint8_t *data, size_t size) {
+    if(record_header(kind,flags,pts,duration,width,height,channels,rate,aspect,matrix,size)<0)return -1;
     return size?write_all(data,size):0;
 }
 typedef struct Decoder {
@@ -190,13 +194,6 @@ int main(int argc,char **argv) {
                 if(max_width>0&&width>max_width){height=(int)((int64_t)height*max_width/width);width=max_width;}
                 width=(width+1)&~1;height=(height+1)&~1;
                 if(width<2||height<2||width>8192||height>8192){result=AVERROR(EINVAL);goto finish;}
-                int required=av_image_get_buffer_size(AV_PIX_FMT_NV12,width,height,1);
-                if(required!=pixels_size){av_freep(&pixels);pixels=av_malloc(required);pixels_size=required;}
-                if(!pixels){result=AVERROR(ENOMEM);goto finish;}
-                scale=sws_getCachedContext(scale,frame->width,frame->height,frame->format,width,height,AV_PIX_FMT_NV12,SWS_BILINEAR,NULL,NULL,NULL);
-                if(!scale){result=AVERROR(ENOMEM);goto finish;}
-                const AVPixFmtDescriptor *description=av_pix_fmt_desc_get(frame->format);
-                int rgb=description && (description->flags & AV_PIX_FMT_FLAG_RGB);
                 const AVCodecParameters *metadata=video.stream->codecpar;
                 enum AVColorRange range=frame->color_range==AVCOL_RANGE_UNSPECIFIED?metadata->color_range:frame->color_range;
                 enum AVColorSpace colorspace=frame->colorspace==AVCOL_SPC_UNSPECIFIED?metadata->color_space:frame->colorspace;
@@ -205,12 +202,6 @@ int main(int argc,char **argv) {
                 if(colorspace==AVCOL_SPC_BT709){matrix=1;coefficient_id=SWS_CS_ITU709;}
                 if(colorspace==AVCOL_SPC_SMPTE240M){matrix=7;coefficient_id=SWS_CS_SMPTE240M;}
                 if(colorspace==AVCOL_SPC_BT2020_NCL){matrix=9;coefficient_id=SWS_CS_BT2020;}
-                const int *coefficients=sws_getCoefficients(coefficient_id);
-                result=sws_setColorspaceDetails(scale,coefficients,rgb||full,coefficients,full,0,1<<16,1<<16);
-                if(result<0)goto finish;
-                uint8_t *planes[4]={0};int strides[4]={0};av_image_fill_arrays(planes,strides,pixels,AV_PIX_FMT_NV12,width,height,1);
-                result=sws_scale(scale,(const uint8_t *const *)frame->data,frame->linesize,0,frame->height,planes,strides);
-                if(result<0)goto finish;
                 AVRational aspect=av_guess_sample_aspect_ratio(input,video.stream,frame);
                 if(aspect.num<=0||aspect.den<=0)aspect=(AVRational){1,1};
                 /* Keep display aspect when NV12 padding or thumbnail rounding changes raster aspect. */
@@ -221,7 +212,30 @@ int main(int argc,char **argv) {
                 enum AVColorPrimaries primaries=frame->color_primaries==AVCOL_PRI_UNSPECIFIED?metadata->color_primaries:frame->color_primaries;
                 enum AVColorTransferCharacteristic transfer=frame->color_trc==AVCOL_TRC_UNSPECIFIED?metadata->color_trc:frame->color_trc;
                 int flags=full | ((primaries & 255)<<8) | ((transfer & 255)<<16);
-                result=record(VIDEO,flags,pts,duration,width,height,0,0,aspect,matrix,pixels,pixels_size);
+                if (frame->format == AV_PIX_FMT_NV12 && width == frame->width && height == frame->height &&
+                    frame->linesize[0] == width && frame->linesize[1] == width && frame->data[0] && frame->data[1]) {
+                    /* Packed NV12 already matches SBPF. The planes need not be adjacent in memory. */
+                    size_t luma_size = (size_t)width * height;
+                    size_t chroma_size = luma_size / 2;
+                    result = record_header(VIDEO, flags, pts, duration, width, height, 0, 0, aspect, matrix, luma_size + chroma_size);
+                    if (result >= 0) result = write_all(frame->data[0], luma_size);
+                    if (result >= 0) result = write_all(frame->data[1], chroma_size);
+                } else {
+                    int required=av_image_get_buffer_size(AV_PIX_FMT_NV12,width,height,1);
+                    if(required!=pixels_size){av_freep(&pixels);pixels=av_malloc(required);pixels_size=required;}
+                    if(!pixels){result=AVERROR(ENOMEM);goto finish;}
+                    scale=sws_getCachedContext(scale,frame->width,frame->height,frame->format,width,height,AV_PIX_FMT_NV12,SWS_BILINEAR,NULL,NULL,NULL);
+                    if(!scale){result=AVERROR(ENOMEM);goto finish;}
+                    const AVPixFmtDescriptor *description=av_pix_fmt_desc_get(frame->format);
+                    int rgb=description && (description->flags & AV_PIX_FMT_FLAG_RGB);
+                    const int *coefficients=sws_getCoefficients(coefficient_id);
+                    result=sws_setColorspaceDetails(scale,coefficients,rgb||full,coefficients,full,0,1<<16,1<<16);
+                    if(result<0)goto finish;
+                    uint8_t *planes[4]={0};int strides[4]={0};av_image_fill_arrays(planes,strides,pixels,AV_PIX_FMT_NV12,width,height,1);
+                    result=sws_scale(scale,(const uint8_t *const *)frame->data,frame->linesize,0,frame->height,planes,strides);
+                    if(result<0)goto finish;
+                    result=record(VIDEO,flags,pts,duration,width,height,0,0,aspect,matrix,pixels,pixels_size);
+                }
             } else {
                 /* One fixed interleaved format keeps the IPC and native audio queues bounded. */
                 if(!resample||audio_rate!=frame->sample_rate||audio_format!=frame->format||av_channel_layout_compare(&audio_layout,&frame->ch_layout)) {

@@ -1,5 +1,70 @@
 # Setbeam status
 
+## Performance follow-up, 2026-11-27
+
+Five GPT-6.2 Sol agents at xhigh effort reviewed the shipped build 44
+paths for media, native monitoring, browser playback and Android TV.
+The follow-up keeps the existing independent private and audience feeds.
+
+- The preview helper writes packed NV12 planes directly. Four paired
+  runs with a generated 4K30 H.264 and Opus clip through a real stdout
+  pipe reduced median helper CPU time from 0.25 to 0.20 seconds and
+  peak physical footprint from 42.62 to 34.90 MiB. All runs delivered
+  120 video frames and 201 PCM packets. The complete protocol output
+  matched byte for byte. Packed and padded full-range H.264, resized
+  video, HEVC and odd-size Motion JPEG also matched the baseline.
+- The main monitor and source thumbnails subscribe directly to pictures
+  through their AppKit layers. SwiftUI observes picture availability and
+  dimensions. The floating window still draws from the same private
+  decoder.
+- Source changes and Quit retire the private reader off the main actor.
+  Across three laps per arm with a deliberately stalled supervised
+  helper, the median longest main-actor gap dropped from 2,026 to
+  14.55 ms. All six groups exited. The replacement still waits about
+  two seconds for the stalled reader to retire in this fixture.
+- Remote viewer joins and heartbeats skip the full network inventory.
+  An optimized standalone test of the gateway's address check over
+  320 calls per arm measured a median of 11.989 ms before and 0.071 ms
+  after. Both eligible addresses on the Mac matched the original
+  classification. This measures the address check on the serial gateway
+  queue. A separate physical viewer was unavailable.
+
+The developer package passed its signature and dependency audit. The
+packaged app's main and floating previews displayed the generated 4K
+sample in light and dark mode. Both runs kept the private preview moving
+after Stop Sharing and cleaned up the tracked processes on Quit.
+The ad hoc signed developer ZIP passed extraction and signature checks.
+Private delivery `20261128T032733Z--3f365cb54d0e` is verified.
+[Performance developer build](https://drive.google.com/drive/folders/1DPUcuH_-5CqDB4_a3xgIa1z6ualbBG9m)
+
+The first checkout check stopped on the loopback bridge timing test.
+An initial RTCP clock adjustment of 116,911 µs exceeded the test's
+window. The bridge check passed on the repeat. The first test compile
+found an old `$picture` subscription in the opt-in soak test. The new
+subscription compiles on the repeat. The first package build hit
+XCBuild's `database is locked` error while that test build was running.
+The package build succeeded when run on its own.
+
+The repeat of `scripts/check.sh` passed with the packaged helpers and
+fixtures. It ran 383 XCTest cases with two opt-in soaks skipped, 39 Python
+tests, 88 browser Node checks and ten media probes. The private RTSP
+playback test delivered 65 advancing frames without invalidating SwiftUI
+layout. The large-keyframe probe decoded 523 frames with zero errors.
+Physical transmitters, cameras and TVs were outside these checks.
+
+Two packaged 4K starts took about 1.45 seconds from the start-sharing
+event to confirmed audience output. In both, the preview decoded a
+picture more than half a second before the readiness gate let the app
+display it. Trace the FFmpeg progress and MediaMTX
+checks before changing those gates. Other remaining candidates include
+the three-second Wireless picker poll, copying Accsoon fragments,
+the synchronous capture error read during audience controls, and
+the silent preview's idle timer. Viewer work includes unchanged chat
+history traffic, Android TV's first-frame polling delay, and the
+browser's wait for the first usable keyframe after WHEP. Local
+measurements are in `build/logs/performance-2026-11-27/`.
+[Previous efficiency audit](research/efficiency-audit-2026-11-24.md)
+
 ## Setbeam 0.3.2 build 44, 2026-11-24
 
 The [public prerelease](https://github.com/austinpresley/setbeam/releases/tag/v0.3.2-build44)

@@ -1,11 +1,15 @@
 import AppKit
 import AVFoundation
+import Combine
 import SetbeamCore
 
 /// One timestamped decode of the private relay serves the main and floating windows.
 /// Audio and picture use the same native playback clock. Audience controls never touch it.
 @MainActor final class NativePreview: ObservableObject {
-    @Published private(set) var picture: PreviewPicture?
+    @Published private(set) var pictureSize: NSSize?
+    private let frames = CurrentValueSubject<PreviewPicture?, Never>(nil)
+    var pictures: AnyPublisher<PreviewPicture?, Never> { frames.eraseToAnyPublisher() }
+    var picture: PreviewPicture? { frames.value }
     private var decoder: ManagedChild?
     private let retirementQueue = DispatchQueue(label: "app.setbeam.preview-retirement")
     private var playback: PreviewPlayback?
@@ -80,7 +84,8 @@ import SetbeamCore
             guard let self, self.decoderGeneration == current else { return }
             self.pictureGeneration = current
             self.lastFrameAt = Date()
-            self.picture = frame
+            self.frames.send(frame)
+            if self.pictureSize != frame.size { self.pictureSize = frame.size }
         }
         playback = output
         var arguments = [url]
@@ -163,7 +168,9 @@ import SetbeamCore
         nextRetry = .distantPast
         let retiredDecoder = decoder, retiredDirectory = directory
         playback?.stop(); playback = nil; decoder = nil
-        directory = nil; url = nil; picture = nil; lastFrameAt = .distantPast; sourceReady = false
+        directory = nil; url = nil; lastFrameAt = .distantPast; sourceReady = false
+        frames.send(nil)
+        if pictureSize != nil { pictureSize = nil }
         let retire: @Sendable () -> Void = {
             retiredDecoder?.stop()
             if let retiredDirectory { try? FileManager.default.removeItem(at: retiredDirectory) }

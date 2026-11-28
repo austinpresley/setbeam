@@ -98,20 +98,24 @@ The separate bundled `setbeam-preview` helper links the pinned FFmpeg libraries
 and decodes the private local RTSP relay once. A versioned, bounded pipe carries
 NV12 video and stereo Float32 PCM with source presentation timestamps. Each
 picture is copied into a pooled IOSurface pixel buffer that the main window,
-floating preview, and setup-check thumbnail show through
-AVSampleBufferDisplayLayer. Each frame carries sample aspect and supported
-range, matrix, primaries and transfer tags. The preview helper adjusts sample
-aspect for rounded thumbnail dimensions, and the view and Core Video use
-the same aspect. A private, non-propagating pixel-buffer attachment carries the
-allocation lease into renderers. Each NativePreview has an eight-buffer
+floating preview, and current-source thumbnails show through
+AVSampleBufferDisplayLayer. When the decoded NV12 planes already match the
+packed pipe format, the helper writes them directly. Resizing, padding and
+other pixel formats use the existing conversion. Each frame carries sample
+aspect and supported range, matrix, primaries and transfer tags. The helper
+adjusts sample aspect for rounded thumbnail dimensions, and the view and
+Core Video use the same aspect. A private, non-propagating pixel-buffer
+attachment carries the allocation lease into renderers. Each NativePreview has an eight-buffer
 ceiling shared across formats and decoder restarts.
 
 Pipe packet assembly, pixel copies and sample creation run outside the
 playback inbox lock. One pending picture on the UI handoff can be replaced
-by a newer one. Publication and each visible layer's accepted enqueue count
-are measured separately. A blocked layer reoffers the latest picture and can
-flush twice per stall. Hidden, minimized and detached layers release their
-queued surfaces. The floating window refits to the destination screen after
+by a newer one. AppKit layers subscribe directly to pictures. SwiftUI
+observes changes in picture availability and size. Publication and each
+visible layer's accepted enqueue count are measured separately. A blocked
+layer reoffers the latest picture and can flush twice per stall. Hidden,
+minimized and detached layers release their queued surfaces. The floating
+window refits to the destination screen after
 a cross-display drag.
 
 Video and the AVSampleBufferRenderSynchronizer use the same media-to-host
@@ -128,7 +132,9 @@ decoder requests a smaller size and rate. Both helpers decode with two slice
 threads to limit decoder queue delay for low-rate inputs. The outgoing
 decoder still decodes the full compressed picture before dropping or scaling
 decoded frames. Each start or recovery replaces its decoder generation.
-Clients can require a fresh frame from a specific generation.
+Clients can require a fresh frame from a specific generation. Source
+replacement clears the old picture and retires its reader off the main actor.
+The replacement preview starts once retirement finishes.
 Guest permission grants read access
 only to the audience output. Control and publishing credentials are private.
 

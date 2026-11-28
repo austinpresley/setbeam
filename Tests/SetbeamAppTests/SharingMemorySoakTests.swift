@@ -30,7 +30,7 @@ final class SharingMemorySoakTests: XCTestCase {
         let mainPicture = PictureLayerView(), floatingPicture = PictureLayerView()
         main.contentView = mainPicture; floating.contentView = floatingPicture
         main.orderFrontRegardless(); floating.orderFrontRegardless()
-        let frames = player.$picture.sink { picture in mainPicture.show(picture); floatingPicture.show(picture) }
+        let frames = player.pictures.sink { picture in mainPicture.show(picture); floatingPicture.show(picture) }
         defer { frames.cancel(); mainPicture.show(nil); floatingPicture.show(nil); main.close(); floating.close() }
         var source: VideoSource = .sample
         if environment["SETBEAM_MEMORY_SOURCE"] == "screen" {
