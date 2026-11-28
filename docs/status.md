@@ -1,5 +1,106 @@
 # Setbeam status
 
+## Still screen sharing and idle work, 2026-11-27
+
+Seven GPT-6.2 Sol agents at xhigh effort audited capture, encoding,
+camera and transmitter paths, native previews, the gateway, browser and TV
+playback, and startup. This pass starts at `748bb65`.
+
+Mac display and window capture now skips redundant encode submissions.
+ScreenCaptureKit can report a complete frame and a full-window dirty rectangle
+even when the pixels match. Setbeam checks the visible luma and chroma bytes in
+those frames. Still images refresh about twice per second. A change restores
+the configured cadence immediately and sends a short burst so the existing
+H.264 parser can release an isolated update. Presenter cursor highlighting
+keeps the configured cadence for hit testing. The audience sends fewer full
+keyframes while the refresh rate is low. Explicit 1 fps output uses its
+existing keyframe schedule.
+
+Three paired trials used the same release probe and generated Mac window at
+approximately 1400 × 828. The fixed arm set `SETBEAM_FIXED_SCREEN_CADENCE=1`.
+The host CPU figure covers the capture process and three media helpers. The
+video figures count compressed payload and exclude audio and transport headers.
+
+| Still-window median | Fixed | Adaptive |
+| --- | ---: | ---: |
+| Private video frames per second | 30.0 | 1.92 |
+| Private video payload | 3.96 Mbps | 2.56 Mbps |
+| Audience video payload | 2.72 Mbps | 1.59 Mbps |
+| Host media CPU, percent of one core | 6.43% | 2.59% |
+| Go Live to available output | 1.54 s | 2.00 s |
+| Late RTSP reader to decoded picture | 1.09 s | 3.14 s |
+
+The separate Chrome WebRTC pair measured RTP payload plus header bytes. A
+still viewer fell from 2.42 to 1.37 Mbps and decoded about two refreshes per
+second. The adaptive run rendered its isolated patch change after 647 ms
+and averaged 26.5 decoded fps while the patch moved. The fixed run recorded
+458 ms and 30.5 fps. Two joins in each arm rendered a first picture within
+1.1 seconds. The longer keyframe spacing can delay a later join, depending on
+when the viewer connects.
+
+- The silent outgoing preview wakes for new video packets and scheduled
+  presentation times. In four paired 384 × 216 at 8 fps trials, scheduler
+  callbacks fell from a median of 499 to 63 over four seconds and from
+  374 to zero in a three-second gap. Active process CPU fell from 34.8 to
+  23.2 ms. All 36 expected frames arrived, including after a timestamp reset.
+- An unchanged browser chat poll with 100 messages now returns four body
+  bytes, down from 71,677. The standalone history processing median fell
+  from 718 to 39 µs. The gateway checks each poll's share and admission before
+  comparing the version. Android TV and older browser pages still receive
+  their JSON array.
+- The Wireless chooser reuses its first network inventory when there is no
+  verifiable route to probe. Under that condition it makes one inventory
+  call per poll. Median inventory time fell from 46.3 to 22.0 ms per poll
+  over three runs of 120 polls per arm.
+
+The first strict one-second private keyframe trial made VideoToolbox emit a
+full keyframe at every half-second refresh. A 4K encoder sweep reproduced it.
+The chosen 1.65-second limit produced six keyframes over 16 still refreshes
+in that sweep, compared with 16 at one second. The initial text-heavy window
+fixture intermittently aborted inside CoreText. The repeat uses generated
+geometry and can move one small patch on demand.
+
+Chrome passed real WHEP playback, Hold, Resume and Stop in both arms. The
+real ScreenCaptureKit window probe passed occlusion, resize, minimize and
+restore, exclusion of a replacement with the same title, and owned process
+cleanup after the fixture change. The packaged native main and floating
+previews showed the generated 4K sample in light and dark and kept playing
+after Stop Sharing. Chrome also passed the chat regression checks. Physical
+cameras, transmitters and TV receivers remain outside this verification.
+
+The first full local check stopped in `ViewerAuthorizationFailureTests` with
+`The video service could not start.` That case passed on the repeat. The final
+`scripts/check.sh` run used the developer build's bundled tools and fixtures.
+It ran 390 XCTest cases with two opt-in skips, 39 Python tests, 88 Node checks
+and all ten media probes. The large-keyframe probe decoded 501 frames in seven
+seconds with zero decoder errors.
+
+The next measured CPU candidate is direct VideoToolbox decode-to-encode for
+external 8-bit H.264 and HEVC. Isolated 4K file runs used 90–92% less audience
+publisher CPU. It needs live recovery, Main 10 fallback, color and audio timing
+checks before broadening the current eligibility. Other camera opportunities
+include ownership of Accsoon fragment buffers and removing two raw AVFoundation
+copies. A synthetic Accsoon packetization trial reduced median CPU from 47.2
+to 32.3 ms for 240 units. The Pyro H route check and owned relay retirement
+need performance measurements with a verified transmitter route.
+
+For faster first pictures, a framed private pipe can avoid waiting for the next
+Annex B access unit. An isolated Matroska trial emitted its first packet in
+3 ms, compared with 912 ms for the tested raw pipe sequence. An event-driven
+readiness check could also avoid part of the 500 ms health-poll delay. Viewer
+feedback currently cannot request a new keyframe from the audience encoder.
+Qualify loss recovery and late joins on a physical TV and phone before
+lengthening that interval further. Other measured work includes coalescing
+4K preview copies during main-thread stalls and measuring per-viewer WebRTC
+egress under asymmetric loss.
+
+Local measurements and test logs are under
+`build/logs/static-screen-2026-11-27/`.
+
+The ad hoc signed developer ZIP passed extraction, signature, and dependency
+checks. Private delivery `20261128T044554Z--caa7701191e6` is verified.
+[Still screen developer build](https://drive.google.com/drive/folders/1QKYH9SqwD0cFj6jySbM_U8TCcGxTvLJy)
+
 ## Performance follow-up, 2026-11-27
 
 Five GPT-6.2 Sol agents at xhigh effort reviewed the shipped build 44

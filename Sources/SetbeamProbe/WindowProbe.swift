@@ -7,11 +7,30 @@ enum WindowFixture {
                                                        "magenta": (NSColor(srgbRed: 0.9, green: 0, blue: 0.78, alpha: 1), [230, 0, 199])]
     final class Pattern: NSView {
         var tick = 0, color = NSColor.green
+        var detailed = false
         override func draw(_ dirtyRect: NSRect) {
             color.setFill(); bounds.fill()
             NSColor.white.setFill(); NSRect(x: CGFloat(tick * 4 % max(1, Int(bounds.width - 40))), y: 20, width: 40, height: 40).fill()
-            ("SETBEAM WINDOW PROBE · generated test content · \(tick)" as NSString).draw(at: NSPoint(x: 12, y: bounds.height - 30),
-                withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 13, weight: .bold), .foregroundColor: NSColor.black])
+            if detailed, dirtyRect.maxY >= 68 { drawDetail() }
+        }
+
+        private func drawDetail() {
+            guard let context = NSGraphicsContext.current?.cgContext else { return }
+            let detail = CGMutablePath()
+            for row in 0..<max(0, Int(bounds.height - 75) / 15) {
+                for column in 0..<max(0, Int(bounds.width - 20) / 10) {
+                    let pattern = (row * 31 + column * 13 + row * column * 7) % 19
+                    detail.addRect(CGRect(x: 12 + column * 10, y: 68 + row * 15, width: 2 + pattern % 6, height: 2 + pattern % 10))
+                }
+            }
+            context.setFillColor(gray: 0.15, alpha: 1)
+            context.addPath(detail)
+            context.fillPath()
+        }
+
+        func advance(by steps: Int) {
+            tick += steps
+            setNeedsDisplay(NSRect(x: 0, y: 20, width: bounds.width, height: 40))
         }
     }
     @MainActor static func run(_ values: [String]) -> Never {
@@ -24,15 +43,19 @@ enum WindowFixture {
         func open() {
             let window = NSWindow(contentRect: NSRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3]), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            let view = Pattern(); view.color = color; window.contentView = view
+            let view = Pattern(); view.color = color; view.detailed = values.contains("--detailed"); window.contentView = view
             // A reopened window takes the previous window's title, as a reopened document would.
             window.title = current?.title ?? value("--title") ?? "Window probe"; window.orderFrontRegardless()
             current = window
             print("window \(window.windowNumber)"); fflush(stdout)
         }
         open()
+        var animating = !values.contains("--still")
         Timer.scheduledTimer(withTimeInterval: 1.0 / 15, repeats: true) { _ in
-            MainActor.assumeIsolated { for window in app.windows { (window.contentView as? Pattern)?.tick += 1; window.contentView?.needsDisplay = true } }
+            MainActor.assumeIsolated {
+                guard animating, let view = current.contentView as? Pattern else { return }
+                view.advance(by: 1)
+            }
         }
         var handled = 0
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
@@ -50,6 +73,9 @@ enum WindowFixture {
                     case "resize": current.setContentSize(NSSize(width: Double(parts[1]) ?? 640, height: Double(parts[2]) ?? 400))
                     case "move": current.setFrameOrigin(NSPoint(x: Double(parts[1]) ?? 0, y: Double(parts[2]) ?? 0))
                     case "front": current.orderFrontRegardless()
+                    case "animate": animating = true
+                    case "pause": animating = false
+                    case "step": (current.contentView as? Pattern)?.advance(by: 20)
                     case "quit": exit(0)
                     default: break
                     }
@@ -63,6 +89,89 @@ enum WindowFixture {
 }
 
 extension SetbeamProbe {
+    /// Measures the compressed video payload through the real screen pipeline on a generated window.
+    static func testStaticWindow(tools: URL, fixtures: URL, output: URL) async throws {
+        guard CGPreflightScreenCaptureAccess() else {
+            throw SetbeamError.unavailable("NOT RUN: grant Screen Recording to the process running the probe.")
+        }
+        let directory = output.appendingPathComponent("static-window-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let probe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        let commands = directory.appendingPathComponent("commands")
+        try Data().write(to: commands)
+        let fixture = try ManagedChild(name: "Static window fixture", executable: probe,
+            arguments: ["--window-fixture", "--commands", commands.path, "--still", "--detailed", "--title", "Setbeam generated window", "--frame", "60,80,1400,800"], directory: directory)
+        defer { fixture.stop() }
+        let windowID = try await waitForValue("the generated window") {
+            fixture.capturedOutput.split(separator: "\n").first { $0.hasPrefix("window ") }.flatMap { UInt32($0.dropFirst(7)) }
+        }
+        let started = try XCTUnwrapProbe(MacProcess.startTime(fixture.processID), "fixture start time")
+        let identity = MacWindowIdentity(windowID: windowID, processID: fixture.processID, processStart: started)
+        let runtime = MediaRuntime(paths: RuntimePaths(tools: tools, fixtures: fixtures))
+        @Sendable func sample(_ url: String) async throws -> (rate: Double, kbps: Double, keyframes: Int, maxGap: Double) {
+            let data = try await run(tools: tools, args: ["-v", "error", "-rtsp_transport", "tcp", "-fpsprobesize", "0", "-max_ts_probe", "0", "-i", url,
+                "-select_streams", "v:0", "-show_entries", "packet=pts_time,size,flags", "-of", "csv=p=0", "-read_intervals", "%+8"], directory: directory, executable: "ffprobe", timeout: 15)
+            let packets = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).compactMap { line -> (time: Double, bytes: Int, keyframe: Bool)? in
+                let values = line.split(separator: ",")
+                guard values.count == 3, let time = Double(values[0]), let bytes = Int(values[1]) else { return nil }
+                return (time, bytes, values[2].contains("K"))
+            }
+            let duration = (packets.last?.time ?? 0) - (packets.first?.time ?? 0)
+            guard duration > 6 else { throw SetbeamError.runtime("The relay produced only \(packets.count) timed packets across \(duration) seconds.") }
+            let gaps = zip(packets.dropFirst(), packets).map { $0.time - $1.time }
+            return (Double(packets.count - 1) / duration, Double(packets.reduce(0) { $0 + $1.bytes }) * 0.008 / duration,
+                    packets.filter(\.keyframe).count, gaps.max() ?? 0)
+        }
+        do {
+            let sourceReady = ContinuousClock.now
+            _ = try await runtime.prepare(source: .macWindow(identity), viewerAddress: "127.0.0.1")
+            _ = try await waitForValue("the static private picture") { await runtime.snapshot().sourceAvailable ? true : nil }
+            let sharingStarted = ContinuousClock.now
+            _ = try await runtime.startSharing()
+            _ = try await waitForValue("the static audience picture") { await runtime.snapshot().audienceAvailable ? true : nil }
+            print("Ready from capture start: \(sourceReady.duration(to: sharingStarted)), Go Live: \(sharingStarted.duration(to: .now))")
+            let local = await runtime.localRTSP()
+            let live = await runtime.localRTSP("live")
+            async let localIdle = sample(local)
+            async let audienceIdle = sample(live)
+            let idle = try await (localIdle, audienceIdle)
+            print("Still private: \(idle.0), audience: \(idle.1)")
+            if ProcessInfo.processInfo.environment["SETBEAM_FIXED_SCREEN_CADENCE"] != "1" {
+                guard idle.0.rate < 4, idle.1.rate < 4, idle.0.maxGap < 1.5, idle.1.maxGap < 1.5 else {
+                    throw SetbeamError.runtime("The still window did not settle into a steady low video cadence.")
+                }
+            }
+
+            let joined = ContinuousClock.now
+            _ = try await run(tools: tools, args: ["-v", "error", "-rtsp_transport", "tcp", "-fpsprobesize", "0", "-max_ts_probe", "0", "-i", live,
+                "-frames:v", "1", "-f", "null", "-"], directory: directory)
+            print("Late reader decoded a still picture in \(joined.duration(to: .now))")
+
+            try Data("animate\n".utf8).write(to: commands, options: .atomic)
+            async let localMotion = sample(local)
+            async let audienceMotion = sample(live)
+            let motion = try await (localMotion, audienceMotion)
+            print("Moving private: \(motion.0), audience: \(motion.1)")
+            guard motion.0.rate > 12, motion.1.rate > 12, idle.0.keyframes > 2, idle.1.keyframes > 2 else {
+                throw SetbeamError.runtime("The steady relay lost motion or periodic keyframes.")
+            }
+
+            await runtime.stopSharing()
+            guard await runtime.snapshot().sourceAvailable else { throw SetbeamError.runtime("Stop Sharing interrupted local monitoring.") }
+            await runtime.shutdown()
+        } catch { await runtime.shutdown(); throw error }
+    }
+
+    private static func waitForValue<T>(_ description: String, _ value: () async -> T?) async throws -> T {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+        while ContinuousClock.now < deadline {
+            if let result = await value() { return result }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw SetbeamError.runtime("Timed out waiting for \(description).")
+    }
+
     /// Real ScreenCaptureKit capture of one generated window through the bundled runtime.
     /// Opt-in: requires Screen Recording access for the process running the probe.
     static func testWindowSource(tools: URL, fixtures: URL, output: URL) async throws {

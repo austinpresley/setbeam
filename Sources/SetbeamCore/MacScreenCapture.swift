@@ -92,6 +92,60 @@ enum ScreenFrameUpdate: Equatable {
     }
 }
 
+struct ScreenFrameCadence {
+    static let adaptationEnabled = ProcessInfo.processInfo.environment["SETBEAM_FIXED_SCREEN_CADENCE"] != "1"
+    private let updateBurst: Double
+    private var recentChangeUntil = -Double.infinity
+    private var lastSubmission = -Double.infinity
+
+    init(frameRate: Int = 30) { updateBurst = max(0.25, 2.5 / Double(frameRate)) }
+
+    mutating func pictureChanged(at time: Double) {
+        // A short run at the configured rate lets the raw H.264 parser release
+        // the changed access unit promptly when it sees the next one.
+        recentChangeUntil = time + updateBurst
+    }
+
+    mutating func shouldSubmit(at time: Double, fixed: Bool) -> Bool {
+        guard fixed || time < recentChangeUntil || time - lastSubmission >= 0.5 else { return false }
+        lastSubmission = time
+        return true
+    }
+}
+
+/// ScreenCaptureKit can return complete, full-damage frames for an unchanged window.
+/// Compare the visible NV12 bytes because row padding is outside the picture.
+enum ScreenPixels {
+    static func equal(_ previous: CVPixelBuffer, _ current: CVPixelBuffer) -> Bool {
+        let nv12 = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        guard CVPixelBufferGetPixelFormatType(previous) == nv12, CVPixelBufferGetPixelFormatType(current) == nv12,
+              CVPixelBufferGetWidth(previous) == CVPixelBufferGetWidth(current),
+              CVPixelBufferGetHeight(previous) == CVPixelBufferGetHeight(current),
+              CVPixelBufferGetPlaneCount(previous) == 2, CVPixelBufferGetPlaneCount(current) == 2 else { return false }
+        guard CVPixelBufferLockBaseAddress(previous, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(previous, .readOnly) }
+        guard CVPixelBufferLockBaseAddress(current, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(current, .readOnly) }
+
+        for plane in 0..<2 {
+            guard let before = CVPixelBufferGetBaseAddressOfPlane(previous, plane),
+                  let after = CVPixelBufferGetBaseAddressOfPlane(current, plane) else { return false }
+            let rowBytes = CVPixelBufferGetWidthOfPlane(current, plane) * (plane + 1)
+            let rows = CVPixelBufferGetHeightOfPlane(current, plane)
+            let beforeStride = CVPixelBufferGetBytesPerRowOfPlane(previous, plane)
+            let afterStride = CVPixelBufferGetBytesPerRowOfPlane(current, plane)
+            if beforeStride == rowBytes, afterStride == rowBytes {
+                guard memcmp(before, after, rowBytes * rows) == 0 else { return false }
+            } else {
+                for row in 0..<rows {
+                    guard memcmp(before + row * beforeStride, after + row * afterStride, rowBytes) == 0 else { return false }
+                }
+            }
+        }
+        return true
+    }
+}
+
 /// One app-attributed capture of a display or a single window. All native windows read the relay, never another SCStream.
 public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let queue = DispatchQueue(label: "app.setbeam.screen")
@@ -106,6 +160,8 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
     private var encoder: ScreenEncoder?
     private var writer: VideoPipeWriter?
     private var pixel: CVPixelBuffer?
+    private var cadence = ScreenFrameCadence()
+    private var captureRate = 30
     private var timer: DispatchSourceTimer?
     private var active = false
     private var cursorSource: PresenterCursorSource?
@@ -190,6 +246,7 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
     func setPresenterCursorHighlight(_ enabled: Bool) {
         queue.sync {
             cursorHighlightEnabled = enabled
+            cadence.pictureChanged(at: ProcessInfo.processInfo.systemUptime)
             clearCursorFrame()
             windowValidation = nil
             if !enabled { cursorCompositor = nil }
@@ -220,7 +277,12 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
         let capture = SCStream(filter: filter, configuration: configuration, delegate: self)
         let starting = try queue.sync {
             guard !retired else { throw CancellationError() }
-            encoder = try ScreenEncoder(width: width, height: height, fps: fps, queue: queue, onFailure: { [weak self] error in
+            // At two refreshes per second, a strict one-second limit made
+            // VideoToolbox turn every refresh into a keyframe. The frame-count
+            // limit still keeps moving pictures at the usual interval.
+            let keyframeDuration = ScreenFrameCadence.adaptationEnabled && fps > 2 ? 1.65 : 1
+            encoder = try ScreenEncoder(width: width, height: height, fps: fps, queue: queue,
+                                        keyframeDuration: keyframeDuration, onFailure: { [weak self] error in
                 self?.fail(error.localizedDescription)
             }) { [weak self] bytes in
                 guard let self, self.active, self.pixel != nil else { return }
@@ -230,6 +292,8 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
             stream = capture
             self.cursorSource = cursorSource
             self.displayMode = displayMode
+            self.captureRate = fps
+            cadence = ScreenFrameCadence(frameRate: fps)
             active = true
             let clock = DispatchSource.makeTimerSource(queue: queue)
             clock.schedule(deadline: .now(), repeating: 1.0 / Double(fps))
@@ -263,8 +327,10 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
             return
         case .replace:
             guard let image, let frame else { return }
+            let changed = usesFixedCadence || (pixel.map { !ScreenPixels.equal($0, image) } ?? true)
             clearCursorFrame()
             pixel = image
+            if changed { cadence.pictureChanged(at: ProcessInfo.processInfo.systemUptime) }
             if cursorHighlightEnabled { cursorFrame = cursorSource?.sample(frame, image: image) }
         case .clear:
             if pixel != nil {
@@ -279,10 +345,12 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
         }
     }
 
+    private var usesFixedCadence: Bool { !ScreenFrameCadence.adaptationEnabled || cursorHighlightEnabled || captureRate <= 2 }
+
     private func encodeLatestFrame() {
         guard active else { return }
+        let now = ProcessInfo.processInfo.systemUptime
         if let displayMode, case .display(let id, let uuid, _)? = cursorSource {
-            let now = ProcessInfo.processInfo.systemUptime
             if now >= nextDisplayCheck {
                 nextDisplayCheck = now + 0.5
                 guard ScreenDisplayMode.current(id, uuid: uuid) == displayMode else {
@@ -292,20 +360,22 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
             }
         }
         guard let pixel else { return }
+        // The presenter ring depends on fresh hit testing even when ScreenCaptureKit is idle.
+        guard cadence.shouldSubmit(at: now, fixed: usesFixedCadence) else { return }
         encoderTick &+= 1
-        guard let cursorFrame, let cursorSource else { encoder?.encode(pixel); return }
+        guard let cursorFrame, let cursorSource else { encoder?.encode(pixel, uptime: now); return }
         switch cursorSource {
         case .display:
             // Revalidate even when the encoder repeats an idle capture.
             guard cursorSource.permitsDisplayRing(on: cursorFrame) else {
-                clearCursorFrame(); encoder?.encode(pixel); return
+                clearCursorFrame(); encoder?.encode(pixel, uptime: now); return
             }
             if highlightedPixel == nil { highlightedPixel = highlight(cursorFrame, on: pixel) }
-            encoder?.encode(highlightedPixel ?? pixel)
+            encoder?.encode(highlightedPixel ?? pixel, uptime: now)
         case .window(let identity):
             // Main-actor hit testing must not block the capture queue. If it spans
             // a later encoding tick, encode normally and discard the late result.
-            guard windowValidation == nil else { encoder?.encode(pixel); return }
+            guard windowValidation == nil else { encoder?.encode(pixel, uptime: now); return }
             let tick = encoderTick
             windowValidation = (tick, cursorFrame, pixel)
             Task { @MainActor [weak self] in
@@ -319,12 +389,13 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
         guard let pending = windowValidation, pending.tick == tick else { return }
         windowValidation = nil
         guard active, pixel != nil, tick == encoderTick else { return }
+        let now = ProcessInfo.processInfo.systemUptime
         guard let hit, let pointer = CGEvent(source: nil)?.location,
               abs(hit.x - pointer.x) <= 4, abs(hit.y - pointer.y) <= 4,
               pending.frame.acceptsCurrentCursor(pointer, now: CMClockGetTime(CMClockGetHostTimeClock())) else {
-            encoder?.encode(pending.pixel); return
+            encoder?.encode(pending.pixel, uptime: now); return
         }
-        encoder?.encode(highlight(pending.frame, on: pending.pixel))
+        encoder?.encode(highlight(pending.frame, on: pending.pixel), uptime: now)
     }
 
     private func highlight(_ frame: PresenterCursorFrame, on pixel: CVPixelBuffer) -> CVPixelBuffer {

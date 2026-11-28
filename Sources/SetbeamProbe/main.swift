@@ -53,6 +53,9 @@ import SetbeamCore
             if values.contains("--window-test") {
                 try await testWindowSource(tools: tools, fixtures: fixtures, output: output); return
             }
+            if values.contains("--static-window-test") {
+                try await testStaticWindow(tools: tools, fixtures: fixtures, output: output); return
+            }
             if values.contains("--accsoon-test") {
                 try await testAccsoon(tools: tools, fixtures: fixtures, output: output); return
             }

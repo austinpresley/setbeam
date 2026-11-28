@@ -1,3 +1,5 @@
+import CoreVideo
+import Darwin
 import XCTest
 import ScreenCaptureKit
 @testable import SetbeamCore
@@ -10,6 +12,52 @@ final class MacScreenTests: XCTestCase {
             XCTAssertEqual(ScreenFrameUpdate(status: status, hasImage: false), .clear)
         }
         XCTAssertEqual(ScreenFrameUpdate(status: SCFrameStatus.stopped.rawValue, hasImage: false), .stop)
+    }
+
+    func testStaticCadenceKeepsSendingAndReturnsToFullRateOnChange() {
+        var cadence = ScreenFrameCadence(frameRate: 30)
+        cadence.pictureChanged(at: 0)
+        XCTAssertTrue(cadence.shouldSubmit(at: 0, fixed: false))
+        XCTAssertTrue(cadence.shouldSubmit(at: 0.2, fixed: false))
+        XCTAssertFalse(cadence.shouldSubmit(at: 0.4, fixed: false))
+        XCTAssertTrue(cadence.shouldSubmit(at: 0.71, fixed: false))
+        cadence.pictureChanged(at: 0.75)
+        XCTAssertTrue(cadence.shouldSubmit(at: 0.76, fixed: false))
+        XCTAssertTrue(cadence.shouldSubmit(at: 0.80, fixed: false))
+        XCTAssertTrue(cadence.shouldSubmit(at: 1.1, fixed: true))
+
+        var slow = ScreenFrameCadence(frameRate: 5)
+        slow.pictureChanged(at: 0.01)
+        XCTAssertTrue(slow.shouldSubmit(at: 0.20, fixed: false))
+        XCTAssertTrue(slow.shouldSubmit(at: 0.40, fixed: false))
+    }
+
+    func testExactDuplicateCheckIgnoresPaddingAndDetectsChromaChanges() throws {
+        func buffer(padding: UInt8) throws -> CVPixelBuffer {
+            var pixel: CVPixelBuffer?
+            let attributes = [kCVPixelBufferBytesPerRowAlignmentKey: 64] as CFDictionary
+            XCTAssertEqual(CVPixelBufferCreate(nil, 34, 20, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attributes, &pixel), kCVReturnSuccess)
+            let result = try XCTUnwrap(pixel)
+            CVPixelBufferLockBaseAddress(result, [])
+            defer { CVPixelBufferUnlockBaseAddress(result, []) }
+            for plane in 0..<2 {
+                let base = try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(result, plane))
+                let stride = CVPixelBufferGetBytesPerRowOfPlane(result, plane)
+                XCTAssertGreaterThan(stride, 34)
+                for row in 0..<CVPixelBufferGetHeightOfPlane(result, plane) {
+                    memset(base + stride * row, Int32(padding), stride)
+                    memset(base + stride * row, 128, 34)
+                }
+            }
+            return result
+        }
+        let original = try buffer(padding: 42)
+        let next = try buffer(padding: 56)
+        XCTAssertTrue(ScreenPixels.equal(original, next))
+        CVPixelBufferLockBaseAddress(next, [])
+        CVPixelBufferGetBaseAddressOfPlane(next, 1)?.storeBytes(of: UInt8(127), as: UInt8.self)
+        CVPixelBufferUnlockBaseAddress(next, [])
+        XCTAssertFalse(ScreenPixels.equal(original, next))
     }
 
     func testRetirementWaitsForEnqueuedStopsInOrder() async {

@@ -35,18 +35,23 @@ public enum VideoFrameRate: Int, CaseIterable, Sendable {
 /// for browsers. Raw capture input is encoded once, for fidelity, before the private relay.
 public enum MediaOutputContract {
     public static func audienceVideoArguments(_ quality: AudienceQuality = .best, frameRate: VideoFrameRate = .source,
-                                              directVideoToolbox: Bool = false) -> [String] {
+                                              directVideoToolbox: Bool = false, adaptiveScreenCadence: Bool = false) -> [String] {
         // Select at most one frame per time bucket before encoding. Actual timestamps keep
         // slow/variable sources slow even when RTSP reports an unknown or implausible rate.
         // Rounding buckets tolerates capture-clock jitter without dropping alternate 1 fps frames.
         let rate = frameRate == .source ? VideoFrameRate.maximum : frameRate.rawValue
         let cadence = "select='isnan(prev_selected_t)+gt(floor((t-start_t)*\(rate)+0.5),floor((prev_selected_t-start_t)*\(rate)+0.5))'"
         let filter = directVideoToolbox ? cadence : cadence + ",scale=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p"
+        // Sparse screen refreshes need fewer large intra pictures. Four frames
+        // within a second bring the interval back down as motion resumes.
+        let keyframes = adaptiveScreenCadence && rate > 1
+            ? "expr:if(isnan(prev_forced_t),1,gte(t-prev_forced_t,if(gte(n-prev_forced_n,4),0.95,1.9)))"
+            : "expr:gte(t,n_forced*1)"
         return ["-vf", filter,
          // VideoToolbox overshoots an average for keyframe-only low cadences. Its one-second limit
          // keeps the allowance real and each 4K picture small enough for browsers to assemble.
          "-c:v", "h264_videotoolbox", "-realtime", "1", "-b:v", "\(quality.kilobits)k", "-maxrate", "\(quality.kilobits)k",
-         "-bf", "0", "-g", "60", "-force_key_frames", "expr:gte(t,n_forced*1)",
+         "-bf", "0", "-g", "60", "-force_key_frames", keyframes,
          "-profile:v", "baseline", "-fps_mode", "passthrough"]
     }
     public static let monitoringVideoArguments = [

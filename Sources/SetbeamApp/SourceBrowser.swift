@@ -50,7 +50,8 @@ enum PyroHSearchState { case looking, found, noWiFi, unverifiedWiFi, unavailable
                     guard !Task.isCancelled, self.started, self.generation == current else { return }
                     if !pyroHScanAllowed() { self.pyroHSources = []; self.pyroHSearchState = .monitoring }
                     else {
-                        let connected = Set(self.pyroHNetworks())
+                        // Recheck the route only when the probe suspended this task.
+                        let connected = Set(verifiable.isEmpty ? networks : self.pyroHNetworks())
                         self.pyroHSources = found.filter { connected.contains($0.network) }
                         if connected.isEmpty { self.pyroHSearchState = .noWiFi }
                         else if !connected.contains(where: \.isVerifiable) { self.pyroHSearchState = .unverifiedWiFi }

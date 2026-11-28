@@ -38,6 +38,7 @@ struct KeyframeBudget: Equatable {
 /// `encode` and `invalidate` run on the supplied queue; access units are delivered on that queue.
 final class ScreenEncoder: @unchecked Sendable {
     private let width: Int, height: Int, fps: Int
+    private let keyframeDuration: Double
     private let queue: DispatchQueue
     private let deliver: (Data) -> Void
     private let onFailure: (Error) -> Void
@@ -46,17 +47,26 @@ final class ScreenEncoder: @unchecked Sendable {
     private var generation = 1
     private var budget = KeyframeBudget()
     private var frame: Int64 = 0
+    private var firstUptime: Double?
 
-    init(width: Int, height: Int, fps: Int, queue: DispatchQueue,
+    init(width: Int, height: Int, fps: Int, queue: DispatchQueue, keyframeDuration: Double = 1,
          onFailure: @escaping (Error) -> Void = { _ in }, deliver: @escaping (Data) -> Void) throws {
         self.width = width; self.height = height; self.fps = fps; self.queue = queue; self.deliver = deliver
-        self.onFailure = onFailure
+        self.onFailure = onFailure; self.keyframeDuration = keyframeDuration
         session = try makeSession(minimumQP: nil)
     }
 
-    func encode(_ pixel: CVPixelBuffer) {
+    func encode(_ pixel: CVPixelBuffer, uptime: Double? = nil) {
         guard let session else { return }
-        let status = VTCompressionSessionEncodeFrame(session, imageBuffer: pixel, presentationTimeStamp: CMTime(value: frame, timescale: Int32(fps)),
+        let timestamp: CMTime
+        if let uptime {
+            let start = firstUptime ?? uptime
+            firstUptime = start
+            timestamp = CMTime(seconds: uptime - start, preferredTimescale: 90_000)
+        } else {
+            timestamp = CMTime(value: frame, timescale: Int32(fps))
+        }
+        let status = VTCompressionSessionEncodeFrame(session, imageBuffer: pixel, presentationTimeStamp: timestamp,
             duration: CMTime(value: 1, timescale: Int32(fps)), frameProperties: nil,
             sourceFrameRefcon: UnsafeMutableRawPointer(bitPattern: generation), infoFlagsOut: nil)
         frame += 1
@@ -85,7 +95,8 @@ final class ScreenEncoder: @unchecked Sendable {
             (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel as CFTypeRef),
             (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: max(40_000_000, width * height * fps / 3))),
             (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: fps)),
-            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: fps))
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: fps)),
+            (kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, NSNumber(value: keyframeDuration))
         ]
         if let minimumQP { properties.append((kVTCompressionPropertyKey_MinAllowedFrameQP, NSNumber(value: minimumQP))) }
         for (key, value) in properties {

@@ -218,7 +218,7 @@ private final class PreviewPlayback: @unchecked Sendable {
     private var audioRenderer: AVSampleBufferAudioRenderer?
     private let videoQueue = DispatchQueue(label: "app.setbeam.preview-picture", qos: .userInteractive)
     private let audioQueue = DispatchQueue(label: "app.setbeam.preview-sound", qos: .userInitiated)
-    private var timer: DispatchSourceTimer?
+    private let timer: DispatchSourceTimer
     private var anchor: (media: CMTime, host: CMTime)?
     private var audioClockPaused = false
     private let onFrame: @MainActor @Sendable (PreviewPicture) -> Void
@@ -227,9 +227,14 @@ private final class PreviewPlayback: @unchecked Sendable {
         self.audioEnabled = audioEnabled; self.muted = muted; self.onFrame = onFrame
         pictures = PreviewPicturePool(allocations: allocations)
         synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
-        let timer = DispatchSource.makeTimerSource(queue: videoQueue)
-        timer.schedule(deadline: .now(), repeating: .milliseconds(8), leeway: .milliseconds(1))
-        timer.setEventHandler { [weak self] in self?.tick() }; self.timer = timer; timer.resume()
+        timer = DispatchSource.makeTimerSource(queue: videoQueue)
+        if audioEnabled {
+            timer.schedule(deadline: .now(), repeating: .milliseconds(8), leeway: .milliseconds(1))
+        } else {
+            timer.schedule(deadline: .distantFuture)
+        }
+        timer.setEventHandler { [weak self] in self?.tick() }
+        timer.resume()
     }
     func consume(_ data: Data) {
         // FileHandle delivers one stdout stream. Packet assembly uses its own lock;
@@ -246,6 +251,8 @@ private final class PreviewPlayback: @unchecked Sendable {
                 let epoch = inbox.audioEpoch
                 inbox.append(packet)
                 if epoch != inbox.audioEpoch { pauseAudioClock(); clearAudioStatus() }
+                // A new picture can change the deadline or require a new clock anchor.
+                if !audioEnabled, packet.kind == .video { timer.schedule(deadline: .now()) }
             }
         } catch {
             lock.lock()
@@ -288,6 +295,7 @@ private final class PreviewPlayback: @unchecked Sendable {
         result.videoQueueFrames = inbox.video.count; result.videoQueueBytes = inbox.videoBytes
         result.audioQueuePackets = inbox.audio.count; result.droppedVideoFrames = inbox.droppedVideo
         result.droppedAudioPackets = inbox.droppedAudio; result.decodedFrames = inbox.decodedFrames
+        result.clockPTS = playbackTime()
         if stats.audioRendering {
             let time = CMTimeGetSeconds(synchronizer.currentTime())
             if time.isFinite { result.audioClockPTS = time }
@@ -318,10 +326,14 @@ private final class PreviewPlayback: @unchecked Sendable {
         }
         let now = playbackTime()
         let frame = anchor != nil ? inbox.takeVideo(at: now) : nil
+        // Silent playback wakes on arrival, then waits until the next picture is due.
+        // Rearm under the same lock as consume so an arrival cannot lose its wakeup.
+        if !audioEnabled, let next = inbox.video.first {
+            timer.schedule(deadline: .now() + max(0, next.seconds - now), leeway: .milliseconds(1))
+        }
         let shouldAudio = audioEnabled && !audioBusy &&
             (audioAppliedEpoch != inbox.audioEpoch || anchor != nil && !muted)
         if shouldAudio { audioBusy = true }
-        stats.clockPTS = now
         lock.unlock()
         if shouldAudio { audioQueue.async { [weak self] in self?.renderAudio() } }
         if let frame, let image = pictures.makePicture(frame) {
@@ -448,8 +460,9 @@ private final class PreviewPlayback: @unchecked Sendable {
         return sample
     }
     func stop() {
-        lock.lock(); stopped = true; latestImage = nil; inbox.clearMedia(); lock.unlock()
-        timer?.cancel(); timer = nil
+        lock.lock()
+        stopped = true; latestImage = nil; inbox.clearMedia(); timer.cancel()
+        lock.unlock()
         videoQueue.async { [self] in synchronizer.setRate(0, time: .invalid) }
         audioQueue.async { [self] in
             guard let renderer = audioRenderer else { return }
@@ -459,5 +472,5 @@ private final class PreviewPlayback: @unchecked Sendable {
             audioRenderer = nil
         }
     }
-    deinit { timer?.cancel() }
+    deinit { timer.cancel() }
 }

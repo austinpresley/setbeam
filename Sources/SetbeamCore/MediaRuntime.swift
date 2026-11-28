@@ -587,7 +587,8 @@ public actor MediaRuntime {
                      "-map", "0:v:0", "-map", "0:a:0?"]
             // Every source, including the sample, honors viewer bitrate and cadence settings.
             args += MediaOutputContract.audienceVideoArguments(audienceQuality, frameRate: audienceFrameRate,
-                                                                directVideoToolbox: directVideoToolbox) + ["-c:a", "copy"]
+                directVideoToolbox: directVideoToolbox,
+                adaptiveScreenCadence: source.isMacCapture && screenFrameRate != .fps1 && ScreenFrameCadence.adaptationEnabled) + ["-c:a", "copy"]
         }
         audiencePublisher = try child(holding ? "Audience holding output" : "Audience relay", "ffmpeg", args + publishArguments("live"))
         audienceUsesVideoToolbox = directVideoToolbox

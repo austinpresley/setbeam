@@ -20,6 +20,7 @@ async function check() {
     });
     let history = [line(1), line(3, true), {...line(8), hasFrame: false, hadFrame: true, sampleFrame: true}];
     let failPoll = false, loseAcknowledgment = false, dropBeforeAccept = false;
+    let legacyPoll = true, lastHistory, chatVersion = 0, unchangedPolls = 0;
     const posts = [], receipts = new Map(), reactions = [];
     let releaseReaction;
     await page.route('http://127.0.0.1:49152/**', async route => {
@@ -39,7 +40,18 @@ async function check() {
         updateChat(7, 7);
       `});
       if (name !== 'chat') return route.fulfill({body: ''});
-      if (request.method() === 'GET') return failPoll ? json({error: 'Test outage'}, 503) : json(history);
+      if (request.method() === 'GET') {
+        if (failPoll) return json({error: 'Test outage'}, 503);
+        if (legacyPoll) { legacyPoll = false; return json(history); }
+        const encoded = JSON.stringify(history);
+        if (lastHistory !== encoded) { lastHistory = encoded; chatVersion++; }
+        const version = 'fixture-' + chatVersion;
+        if (request.headers()['x-setbeam-chat-version'] === version) {
+          unchangedPolls++;
+          return route.fulfill({contentType: 'application/json', body: 'null'});
+        }
+        return json({version, messages: history});
+      }
       const body = request.postDataJSON();
       if (body.action === 'receipt') return json({ok: true, messageID: receipts.get(body.requestID) ?? null});
       if (body.action === 'post') {
@@ -118,8 +130,10 @@ async function check() {
 
     failPoll = true;
     await wait(() => document.querySelector('#chat-status').textContent.includes('Reconnecting'));
+    const unchangedBeforeRecovery = unchangedPolls;
     failPoll = false;
     await wait(() => document.querySelector('#chat-status').textContent === '');
+    assert.ok(unchangedPolls > unchangedBeforeRecovery, 'An unchanged response clears the poll error');
     await el('chat-close').click();
     history = [line(3, true), line(8), line(1040, true), line(1042)];
     await page.evaluate(() => chatActivity(1042));
@@ -147,7 +161,7 @@ async function check() {
     history = history.filter(message => message.id !== 1130);
     await wait(() => document.activeElement.dataset.id === '1131');
     assert.deepEqual(errors, []);
-    console.log('PASS: browser chat draft decisions, revision capture, uncertain send, poll recovery, unread counts, reaction order, scroll and focus');
+    console.log('PASS: legacy and versioned chat, unchanged poll recovery, draft decisions, revision capture, uncertain send, unread counts, reaction order, scroll and focus');
   } finally {
     await browser.close();
   }

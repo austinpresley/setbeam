@@ -9,7 +9,7 @@
     const framePreview = $('chat-frame-preview'), removeFrame = $('chat-remove-frame'), cancelReply = $('chat-cancel-reply');
     let admitted = false, active = false, suspended = false, live = false, revision = -1, open = false, posting = false;
     let pictureRevision, captureReady = false, attachment, replyTo, replyName, replyUnavailable = false, pendingSend, blockedPass, currentPass;
-    let timer, generation = 0, pollFlight, pollAgain = false, history = [], lastJSON = '', renderedJSON = '';
+    let timer, generation = 0, pollFlight, pollAgain = false, history = [], historyVersion, lastJSON = '', renderedJSON = '';
     let readThrough = 0, lastActivity = 0, pollProblem = '', actionNotice = '';
     // On a phone held upright the conversation fills the space below the picture, so it stays open there.
     const dockQuery = globalThis.matchMedia?.('(max-width:600px) and (orientation:portrait)');
@@ -40,7 +40,8 @@
       const epoch = generation;
       try {
         const response = await fetch(path, {method: body ? 'POST' : 'GET', cache: 'no-store', signal: controller.signal,
-          headers: {'X-Setbeam-Pass': currentPass || '', ...(body ? {'Content-Type': 'application/json'} : {})},
+          headers: {'X-Setbeam-Pass': currentPass || '',
+            ...(body ? {'Content-Type': 'application/json'} : {'X-Setbeam-Chat-Version': historyVersion ?? '0'})},
           ...(body ? {body: JSON.stringify(body)} : {})});
         if (response.status === 403 || response.status === 404) {
           if (epoch === generation) endAccess();
@@ -101,7 +102,7 @@
       rovingID=undefined;log.tabIndex=0;
       rows.clear(); log.replaceChildren(); blobs.forEach(URL.revokeObjectURL); blobs.clear(); loadingFrames.clear(); reactionWrites.clear();
       clearAttachment(); clearReply(); input.value = ''; sizeDraft();
-      history = []; lastJSON = ''; renderedJSON = ''; pollProblem = ''; actionNotice = ''; draftState();
+      history = []; historyVersion = undefined; lastJSON = ''; renderedJSON = ''; pollProblem = ''; actionNotice = ''; draftState();
       readThrough = 0; lastActivity = 0; updateUnread();
     }
     async function loadFrame(message, image) {
@@ -413,13 +414,18 @@
       const epoch = generation;
       pollFlight = (async () => {
         try {
-          const messages = await request('chat');
+          const result = await request('chat');
           if (epoch !== generation) return;
-          if (!Array.isArray(messages)) throw Error('Chat could not update. Try again.');
-          history = messages;
-          lastJSON = JSON.stringify(messages);
-          if (replyTo && !messages.some(message => message.id === replyTo)) replyUnavailable = true;
-          pollProblem = ''; updateUnread();
+          if (result !== null || historyVersion === undefined) {
+            const messages = Array.isArray(result) ? result : result?.messages;
+            if (!Array.isArray(messages)) throw Error('Chat could not update. Try again.');
+            history = messages;
+            historyVersion = typeof result.version === 'string' ? result.version : undefined;
+            lastJSON = JSON.stringify(messages);
+            if (replyTo && !messages.some(message => message.id === replyTo)) replyUnavailable = true;
+            updateUnread();
+          }
+          pollProblem = '';
           if (open && renderedJSON === lastJSON) {
             for (const row of rows.values()) {
               if (row.message.hasFrame && !blobs.has(row.message.id)) loadFrame(row.message, row.article.querySelector('img'));

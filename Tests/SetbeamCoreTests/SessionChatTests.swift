@@ -157,6 +157,89 @@ final class SessionChatTests: XCTestCase {
 }
 
 final class ChatGatewayTests: XCTestCase {
+    func testChatPollVersionSkipsUnchangedHistoryAndChecksAdmission() async throws {
+        struct Snapshot: Decodable {
+            let version: String
+            let messages: [ChatMessage]
+        }
+        let host = ViewerGateway(assets: [:]), token = UUID().uuidString
+        host.update(ViewerSession(token: token, title: "Fixture", sample: true, state: .live,
+                                  playback: PlaybackDescriptor(origin: "http://127.0.0.1:1", path: "live", user: "guest", password: "fixture"),
+                                  revision: 7))
+        host.setAccess(approval: true, pointers: false)
+        let port = try await host.start(address: "127.0.0.1")
+        defer { host.stop() }
+        let base = "http://127.0.0.1:\(port)"
+        func call(_ suffix: String, pass: String? = nil, version: String? = nil, body: [String: Any]? = nil) async throws -> (Int, Data) {
+            var request = URLRequest(url: URL(string: base + "/s/\(token)/" + suffix)!)
+            request.setValue(pass, forHTTPHeaderField: "X-Setbeam-Pass")
+            request.setValue(version, forHTTPHeaderField: "X-Setbeam-Chat-Version")
+            if let body {
+                request.httpMethod = "POST"
+                request.httpBody = try JSONSerialization.data(withJSONObject: body)
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.setValue(base, forHTTPHeaderField: "Origin")
+            }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return (try XCTUnwrap(response as? HTTPURLResponse).statusCode, data)
+        }
+        func join(_ name: String) async throws -> (String, Int) {
+            let response = try await call("join", body: ["name": name, "ask": true])
+            XCTAssertEqual(response.0, 200)
+            let viewer = try XCTUnwrap(JSONSerialization.jsonObject(with: response.1) as? [String: Any])
+            return (try XCTUnwrap(viewer["pass"] as? String), try XCTUnwrap(viewer["number"] as? Int))
+        }
+        func snapshot(_ pass: String, _ version: String = "0") async throws -> Snapshot {
+            let (status, data) = try await call("chat", pass: pass, version: version)
+            XCTAssertEqual(status, 200)
+            return try JSONDecoder().decode(Snapshot.self, from: data)
+        }
+        let (pass, number) = try await join("Browser")
+        let (otherPass, otherNumber) = try await join("Other")
+        XCTAssertTrue(host.approve(number: number))
+        let start = Date(timeIntervalSince1970: 100)
+        try host.lock.withLock {
+            for index in 0..<100 {
+                try host.chat.post(author: .init(number: number, name: "Browser", color: .teal),
+                                   text: String(repeating: "x", count: 500), replyTo: nil,
+                                   frame: index < 8 ? Data([1]) : nil, requestID: UUID().uuidString,
+                                   now: start.addingTimeInterval(Double(index)))
+            }
+        }
+        let first = try await snapshot(pass)
+        let (legacyStatus, legacyHistory) = try await call("chat", pass: pass)
+        XCTAssertEqual(legacyStatus, 200)
+        XCTAssertEqual(try JSONDecoder().decode([ChatMessage].self, from: legacyHistory), first.messages)
+        XCTAssertEqual(first.messages.count, 100)
+        let (unchangedStatus, unchanged) = try await call("chat", pass: pass, version: first.version)
+        XCTAssertEqual(unchangedStatus, 200)
+        XCTAssertEqual(unchanged, Data("null".utf8))
+        print("Chat poll fixture response bodies: full \(legacyHistory.count) bytes, unchanged \(unchanged.count) bytes")
+
+        let pending = try await call("chat", pass: otherPass, version: first.version)
+        XCTAssertEqual(pending.0, 403)
+        XCTAssertTrue(host.approve(number: otherNumber))
+        let other = try await snapshot(otherPass, first.version)
+        XCTAssertNotEqual(other.version, first.version)
+        XCTAssertEqual(other.messages.first?.ownMessage, false)
+
+        try host.reactChat(id: 1, reaction: .laugh, token: token)
+        let reacted = try await snapshot(pass, first.version)
+        XCTAssertEqual(reacted.messages.first?.reactions.first?.reaction, .laugh)
+        host.removeChat(id: 100, token: token)
+        let removed = try await snapshot(pass, reacted.version)
+        XCTAssertEqual(removed.messages.last?.id, 99)
+        host.setChatFramePermission(true)
+        try host.postChat(text: "New frame", replyTo: nil, frame: SessionChatTests.jpeg(), revision: 7,
+                          token: token, name: "DigiTech", color: .orange, requestID: UUID().uuidString)
+        let newFrame = try await snapshot(pass, removed.version)
+        XCTAssertEqual(newFrame.messages.last?.id, 101)
+        XCTAssertEqual(newFrame.messages.first?.hasFrame, false)
+        XCTAssertTrue(host.remove(number: number))
+        let revoked = try await call("chat", pass: pass, version: newFrame.version)
+        XCTAssertEqual(revoked.0, 403)
+    }
+
     func testChatAuthorizationHoldRevisionRemovalAndLinkRotation() async throws {
         let host = ViewerGateway(assets: [:]), token = "chat-fixture-token"
         var session = ViewerSession(token: token, title: "Fixture", sample: true, state: .live,

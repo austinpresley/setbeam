@@ -2,6 +2,11 @@ import Foundation
 import Network
 
 extension ViewerGateway {
+    private struct ChatSnapshot: Encodable {
+        let version: String
+        let messages: [ChatMessage]
+    }
+
     public var chatMessages: [ChatMessage] { lock.withLock { session?.state != .stopped ? chat.messages(for: 0) : [] } }
     public func chatFrame(id: Int) -> Data? { lock.withLock { session?.state != .stopped ? chat.frame(id) : nil } }
     // Operator capture also requires the Mac's outgoing decoder to have a current picture.
@@ -57,8 +62,17 @@ extension ViewerGateway {
                 let reply: (Int, String, Data) = lock.withLock {
                     guard session?.token == token, session?.state != .stopped, let pass, ledger.record(pass)?.admission == .admitted else { return (403, "text/plain", Data()) }
                     if suffix == "chat" {
-                        do { return (200, "application/json", try JSONEncoder().encode(chat.messages(for: number))) }
-                        catch { return (500, "text/plain", Data()) }
+                        do {
+                            let reply: Data
+                            if let previous = headers["x-setbeam-chat-version"] {
+                                let version = chatVersion(token: token, pass: pass)
+                                if previous == version { return (200, "application/json", Data("null".utf8)) }
+                                reply = try JSONEncoder().encode(ChatSnapshot(version: version, messages: chat.messages(for: number)))
+                            } else {
+                                reply = try JSONEncoder().encode(chat.messages(for: number))
+                            }
+                            return (200, "application/json", reply)
+                        } catch { return (500, "text/plain", Data()) }
                     }
                     if suffix.hasPrefix("chat/frame/"), let id = Int(suffix.dropFirst("chat/frame/".count)), let frame = chat.frame(id) { return (200, "image/jpeg", frame) }
                     return (404, "text/plain", Data())
@@ -120,6 +134,29 @@ extension ViewerGateway {
     }
 
     private struct ChatAccessEnded: Error {}
+
+    // The caller holds the lock. This validator belongs to one admitted pass and is
+    // derived from the stored entries before projecting per-viewer flags or encoding JSON.
+    private func chatVersion(token: String, pass: String) -> String {
+        var hash = Hasher()
+        hash.combine(token)
+        hash.combine(pass)
+        hash.combine(chat.entries.count)
+        for entry in chat.entries {
+            hash.combine(entry.id)
+            hash.combine(entry.author.number)
+            hash.combine(entry.author.name)
+            hash.combine(entry.author.color)
+            hash.combine(entry.text)
+            hash.combine(entry.sentAt)
+            hash.combine(entry.replyTo)
+            hash.combine(entry.frame != nil)
+            hash.combine(entry.hadFrame)
+            hash.combine(entry.sampleFrame)
+            hash.combine(entry.reactions)
+        }
+        return "1-" + String(UInt(bitPattern: hash.finalize()), radix: 16)
+    }
 
     @discardableResult
     private func checkChatAccess(token: String, pass: String?, number: Int) throws -> ViewerAccessLedger.Record {
