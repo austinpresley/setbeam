@@ -1,5 +1,7 @@
 package com.setbeam.receiver.core;
 
+import java.util.function.Consumer;
+
 import org.junit.Test;
 
 import static com.setbeam.receiver.core.ReceiverController.Phase.CONNECTING;
@@ -61,22 +63,53 @@ public class FirstSwapControlTest {
                 loop.post(() -> controller.playerRendered(frames.takeFreshSwap(nowNs())));
             }
         }
+
+        void startPicture() {
+            loop.advance(1);
+            swap(true);
+            loop.advance(0);
+            assertEquals(LIVE, view.phase);
+        }
     }
 
     @Test public void firstSwapReconcilesBeforeTheNextTick() throws Exception {
-        compareFirstSwaps(false);
-        compareFirstSwaps(true);
+        compareFirstSwaps("admission", CONNECTING, f -> {});
     }
 
-    private void compareFirstSwaps(boolean notify) throws Exception {
+    @Test public void firstSwapAfterSurfaceResetReconcilesBeforeTheNextTick() throws Exception {
+        compareFirstSwaps("surface reset", STALLED, f -> {
+            f.startPicture();
+            f.frames.surface(false, f.nowNs());
+            f.frames.surface(true, f.nowNs());
+            f.loop.advance(ReceiverController.TICK_MS - 1);
+        });
+    }
+
+    @Test public void firstSwapAfterStaleReconcilesBeforeTheNextTick() throws Exception {
+        compareFirstSwaps("stale gap", STALLED, f -> {
+            f.startPicture();
+            f.loop.advance(ReceiverController.FRESH_FRAME_MS + ReceiverController.TICK_MS - 1);
+        });
+    }
+
+    private void compareFirstSwaps(String scenario, ReceiverController.Phase covered, Consumer<Fixture> prepare) throws Exception {
+        compareFirstSwaps(scenario, covered, prepare, false);
+        compareFirstSwaps(scenario, covered, prepare, true);
+    }
+
+    private void compareFirstSwaps(String scenario, ReceiverController.Phase covered,
+                                   Consumer<Fixture> prepare, boolean notify) throws Exception {
         for (long offset : new long[]{1, 125, 249}) {
             Fixture f = new Fixture();
+            prepare.accept(f);
+            assertEquals(covered, f.view.phase);
+            assertFalse(f.mac.reportedPlaying);
             f.loop.advance(offset);
             long swappedAt = f.loop.now();
             f.swap(notify);
             f.loop.advance(0);
             if (!notify) {
-                assertEquals(CONNECTING, f.view.phase);
+                assertEquals(covered, f.view.phase);
                 assertFalse(f.mac.reportedPlaying);
                 f.loop.advance(ReceiverController.TICK_MS - offset);
             }
@@ -86,8 +119,9 @@ public class FirstSwapControlTest {
             long wait = notify ? 0 : ReceiverController.TICK_MS - offset;
             assertEquals(wait, f.liveAt - swappedAt);
             assertEquals(wait, f.playingAt - swappedAt);
-            System.out.printf("%s +%d ms: Live +%d ms, playing +%d ms%n",
-                    notify ? "swap wakeup" : "poll-only", offset, f.liveAt - swappedAt, f.playingAt - swappedAt);
+            System.out.printf("%s, %s +%d ms: Live +%d ms, playing +%d ms%n",
+                    scenario, notify ? "swap wakeup" : "poll-only", offset,
+                    f.liveAt - swappedAt, f.playingAt - swappedAt);
         }
     }
 
