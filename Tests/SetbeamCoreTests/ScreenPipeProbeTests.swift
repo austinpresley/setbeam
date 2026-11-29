@@ -8,6 +8,55 @@ import XCTest
 final class ScreenPipeProbeTests: XCTestCase {
     private final class Units: @unchecked Sendable { var data: [Data] = [] }
 
+    func testAnnexBConversionPreservesParametersAcrossSplitBlockStorage() throws {
+        // Parameter sets from a generated 4K H.264 fixture.
+        let sps = Data([39, 66, 0, 51, 171, 64, 30, 0, 33, 244, 212, 8, 8, 4, 8])
+        let pps = Data([40, 206, 60, 128])
+        var format: CMFormatDescription?
+        XCTAssertEqual(sps.withUnsafeBytes { first in
+            pps.withUnsafeBytes { second in
+                CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: kCFAllocatorDefault,
+                    parameterSetCount: 2, parameterSetPointers: [first.bindMemory(to: UInt8.self).baseAddress!,
+                                                                second.bindMemory(to: UInt8.self).baseAddress!],
+                    parameterSetSizes: [sps.count, pps.count], nalUnitHeaderLength: 4, formatDescriptionOut: &format)
+            }
+        }, noErr)
+        let description = try XCTUnwrap(format)
+
+        func encodedSample(_ parts: [Data]) throws -> CMSampleBuffer {
+            var block: CMBlockBuffer?
+            XCTAssertEqual(CMBlockBufferCreateEmpty(allocator: kCFAllocatorDefault, capacity: UInt32(parts.count),
+                flags: 0, blockBufferOut: &block), noErr)
+            let buffer = try XCTUnwrap(block)
+            for part in parts {
+                let offset = CMBlockBufferGetDataLength(buffer)
+                XCTAssertEqual(CMBlockBufferAppendMemoryBlock(buffer, memoryBlock: nil, length: part.count,
+                    blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0, dataLength: part.count,
+                    flags: UInt32(kCMBlockBufferAssureMemoryNowFlag)), noErr)
+                XCTAssertEqual(part.withUnsafeBytes { bytes in
+                    CMBlockBufferReplaceDataBytes(with: bytes.baseAddress!, blockBuffer: buffer,
+                        offsetIntoDestination: offset, dataLength: part.count)
+                }, noErr)
+            }
+            var encoded: CMSampleBuffer?
+            var length = CMBlockBufferGetDataLength(buffer)
+            XCTAssertEqual(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: buffer,
+                formatDescription: description, sampleCount: 1, sampleTimingEntryCount: 0, sampleTimingArray: nil,
+                sampleSizeEntryCount: 1, sampleSizeArray: &length, sampleBufferOut: &encoded), noErr)
+            return try XCTUnwrap(encoded)
+        }
+
+        let start = Data([0, 0, 0, 1])
+        let first = Data([0x65, 0x7e]), second = Data([0x41, 0x17, 0xcc])
+        let packet = try encodedSample([Data([0, 0]), Data([0, 2]) + first + Data([0, 0, 0, 3]) + second])
+        XCTAssertFalse(CMBlockBufferIsRangeContiguous(try XCTUnwrap(packet.dataBuffer), atOffset: 0, length: 13))
+        let converted = try XCTUnwrap(ScreenEncoder.annexB(packet))
+        XCTAssertTrue(converted.keyframe)
+        XCTAssertEqual(converted.bytes, start + sps + start + pps + start + first + start + second)
+        let truncated = try encodedSample([Data([0, 0, 0, 3]) + first])
+        XCTAssertNil(ScreenEncoder.annexB(truncated))
+    }
+
     private func randomFrame(width: Int, height: Int) throws -> CVPixelBuffer {
         var pixel: CVPixelBuffer?
         CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pixel)

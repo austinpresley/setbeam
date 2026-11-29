@@ -174,16 +174,38 @@ final class ScreenEncoder: @unchecked Sendable {
                 }
             }
         }
-        var length = 0; var pointer: UnsafeMutablePointer<Int8>?
-        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &pointer) == noErr, let pointer else { return nil }
-        let data = Data(bytes: pointer, count: length)
-        var offset = 0
-        while offset + 4 <= data.count {
-            let count = data[offset..<offset+4].reduce(0) { ($0 << 8) | Int($1) }; offset += 4
-            guard count > 0, offset + count <= data.count else { return nil }
-            bytes.append(contentsOf: start); bytes.append(data[offset..<offset+count]); offset += count
+        let length = CMBlockBufferGetDataLength(block)
+        guard length > 4 else { return nil }
+        let pictureStart = bytes.count
+        bytes.reserveCapacity(pictureStart + length)
+        var contiguousLength = 0
+        var pointer: UnsafeMutablePointer<Int8>?
+        if CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: &contiguousLength,
+            totalLengthOut: nil, dataPointerOut: &pointer) == noErr, let pointer, contiguousLength == length {
+            withExtendedLifetime(block) {
+                bytes.append(UnsafeRawPointer(pointer).assumingMemoryBound(to: UInt8.self), count: length)
+            }
+        } else {
+            bytes.count += length
+            let copied = bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length,
+                    destination: buffer.baseAddress!.advanced(by: pictureStart))
+            }
+            guard copied == noErr else { return nil }
         }
-        guard length > 4, offset == length else { return nil }
+        // Both prefixes are four bytes. Rewrite them in the owned output so
+        // each NAL payload only moves once, even for a long keyframe.
+        let valid = bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+            var offset = pictureStart
+            while buffer.count - offset >= 4 {
+                let count = Int(UInt32(bigEndian: buffer.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+                guard count > 0, count <= buffer.count - offset - 4 else { return false }
+                buffer[offset] = 0; buffer[offset + 1] = 0; buffer[offset + 2] = 0; buffer[offset + 3] = 1
+                offset += 4 + count
+            }
+            return offset == buffer.count
+        }
+        guard valid else { return nil }
         return (bytes, keyframe)
     }
 }

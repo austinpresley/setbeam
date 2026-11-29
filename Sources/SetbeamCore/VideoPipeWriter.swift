@@ -33,14 +33,20 @@ final class VideoPipeWriter {
         guard !closed else { return }
         let remaining = pending.count - consumed
         guard bytes.count <= maximumPendingBytes - remaining else { fail(); return }
-        if consumed > 0 {
-            // Data.removeFirst advances its start index while keeping the consumed allocation.
-            // Appending after every write then retains the shoot's cumulative encoded bytes,
-            // even when pending.count is zero. Copy only the unsent tail before appending.
-            pending = pending.withUnsafeBytes { Data(bytes: $0.baseAddress!.advanced(by: consumed), count: remaining) }
+        if remaining == 0 {
+            // The encoded access unit already owns its bytes.
+            pending = bytes
             consumed = 0
+        } else {
+            if consumed > 0 {
+                // Copy only the unsent tail. Data.removeFirst would retain the
+                // consumed allocation and let repeated appends grow indefinitely.
+                pending = pending.withUnsafeBytes { Data(bytes: $0.baseAddress!.advanced(by: consumed), count: remaining) }
+                consumed = 0
+            }
+            pending.append(bytes)
         }
-        pending.append(bytes); drain()
+        drain()
     }
     private func drain() {
         guard !closed else { return }
