@@ -268,6 +268,8 @@ struct ViewerAccessLedger {
     }
 
     private mutating func prune(now: Date) {
+        // Turning approval off resolves every pending request.
+        guard approvalRequired else { return }
         for (pass, record) in records where record.admission == .pending && now.timeIntervalSince(record.lastSeen) >= Self.pendingFor {
             records.removeValue(forKey: pass)
         }
