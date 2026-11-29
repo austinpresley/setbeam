@@ -91,6 +91,10 @@ extension SetbeamProbe {
             gateway.approve(number: number)
             try await runtime.setViewerAccess(approval: true, readers: gateway.desiredReaders)
             gateway.confirm(readers: gateway.desiredReaders)
+            // Enabling approval replaces the shared publisher. Wait for and publish
+            // its readiness before checking the admitted viewer's playback details.
+            try await waitFor("the audience output after enabling approval") { await runtime.snapshot().session.audience == .live }
+            snapshot = await runtime.snapshot(); gateway.update(session(snapshot))
             let admitted = try await http("\(base)/s/\(snapshot.guestToken)/config.json", pass: waiting)
             guard admitted.status == 200, let own = admitted.json["user"] as? String, own != "guest",
                   try await whepInvalidOfferStatus(config.json["whepURL"] as! String, own, admitted.json["pass"] as? String ?? "") == 400 else {
