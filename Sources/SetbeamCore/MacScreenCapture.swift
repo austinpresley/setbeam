@@ -262,7 +262,7 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
         try queue.sync {
             guard !retired, writer == nil else { throw CancellationError() }
             writer = VideoPipeWriter(output: output, queue: queue) { [weak self] in
-                self?.fail("The screen capture pipe closed or exceeded its buffer limit.")
+                self?.fail("The screen capture pipe stalled, closed, or exceeded its buffer limit.")
             }
         }
     }
@@ -359,6 +359,7 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
                 }
             }
         }
+        guard writer?.acceptsRawFrames == true else { windowValidation = nil; return }
         guard let pixel else { return }
         // The presenter ring depends on fresh hit testing even when ScreenCaptureKit is idle.
         guard cadence.shouldSubmit(at: now, fixed: usesFixedCadence) else { return }
@@ -388,7 +389,7 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
     private func finishWindowValidation(_ tick: UInt64, hit: CGPoint?) {
         guard let pending = windowValidation, pending.tick == tick else { return }
         windowValidation = nil
-        guard active, pixel != nil, tick == encoderTick else { return }
+        guard active, pixel != nil, tick == encoderTick, writer?.acceptsRawFrames == true else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard let hit, let pointer = CGEvent(source: nil)?.location,
               abs(hit.x - pointer.x) <= 4, abs(hit.y - pointer.y) <= 4,
