@@ -1,5 +1,104 @@
 # Setbeam status
 
+## Publisher readiness, viewer recovery and camera ingest, 2026-11-29
+
+This performance pass starts at `aac12c8`. GPT-6.2 Sol agents at xhigh
+effort reviewed the source, private monitor, gateway, audience players,
+and the design used by Sill. Candidate changes went through isolated trials
+before they were added to the build.
+
+FFmpeg's first positive video report now prompts Setbeam to check the
+current publisher against MediaMTX's path and codec requirements. The
+bundled helper checks progress every 200 ms during video startup and
+returns to one report per second after the first positive count. The
+500 ms watchdog still handles health and recovery. Hold and Resume both
+close the existing publisher's process group before starting the successor.
+The replacement can publish under the same viewing link on the first try,
+even when the old publisher is paused.
+
+| Median readiness, five paired sample runs | Previous | Updated |
+| --- | ---: | ---: |
+| Connect the sample | 1.662 s | 0.378 s |
+| Go Live | 2.528 s | 0.506 s |
+| Hold | 1.521 s | 0.231 s |
+| Resume | 4.569 s | 0.910 s |
+
+These times measure Setbeam confirming the relay's output. Each arm used its
+packaged helpers and the same sample. Browser presentation also depends on
+negotiation and keyframe timing.
+
+The browser now gives each WHEP attempt its own bounded first-picture
+window. In a deterministic regression with both bundled scripts, the previous
+viewer discarded a healthy retry at 10.5 seconds and sent a third offer.
+The updated page kept the second offer and displayed its first frame at
+19.5 seconds. It still cleaned up the late original session and replaced
+a retry that never presented a frame.
+With a delayed offer in real loopback Chrome, the previous page sent
+three offers. The updated page displayed video on its second offer.
+
+Accsoon's receiver now mutates the existing fragment dictionaries while
+preserving the message, byte, age and retransmission limits. Nine paired
+optimized assembly trials used 24,576 datagrams per arm and workload. With
+512 fragments per message in reverse order, median assembly CPU fell from
+48.56 to 5.70 ms. The 8-fragment reverse-order workload fell from 7.09 to
+5.26 ms. All synthetic outputs, acknowledgements and gap checks matched.
+
+Sill's timestamped capture and bounded video queues led to a private pipe
+trial. Its comparison used the same 65 encoded access units. At 1 fps the
+first packet took 1,005 ms through raw H.264 and 0.91 ms through a custom
+streamable Matroska writer. An isolated update fell from 818 ms to under
+0.07 ms at the pipe. All decoded hashes matched. An additional six RTSP
+trials preserved relative RTP timestamps. These are publisher measurements.
+[Sill reference revision](https://github.com/Saffsanity/sill/commit/22ab5a3e36ca59cf08dcdc1587010a735ac87a28)
+
+The opt-in implementation is in local commit `4ef56ac`. With the updated
+readiness code, two pairs of real ScreenCaptureKit window runs measured
+648 versus 290 ms median from an isolated patch change to its rendered
+Chrome picture. Motion rose from 26.5 to 30.2 decoded fps, and the idle
+RTP rate stayed around 1.3 Mbps. In these two pairs Go Live readiness fell
+from 2.46 to 1.93 seconds. First browser join rose from 2.01 to 2.13 seconds
+and late joins stayed around 1.15 seconds. All four runs passed Hold, Resume,
+Stop and cleanup. An earlier pass based on `aac12c8` measured slower Go Live
+with the framed pipe. The delivered app uses Annex B. The Matroska candidate
+needs display-mode and hardware-viewer qualification before default use.
+
+An external VideoToolbox audience trial cut publisher CPU by 81% for
+generated 4K30 H.264 and 76% for generated 1080p24 HEVC Main. Both were
+paced live RTSP with audio. The direct path signaled full-range H.264 as
+limited range. Hardware decode for these external feeds remains an experiment
+pending color eligibility and app-level fallback checks.
+
+The first full check stopped in the `.local` probe with `An admitted viewer at
+the local address did not receive its own reader.` The probe read from the
+gateway immediately after enabling approval replaced the publisher. It now
+waits for the replacement to become live and publishes that snapshot before
+checking the admitted credential. That check passed in isolation. The first
+WebKit run also used an older compiled checker and timed out waiting for the
+chat button. The current checked-in WebKit script decoded the sample and passed
+all seven layouts on the repeat.
+
+The first opt-in Chrome soak waited for the hidden name field in a watch-first
+share. Its next run reached both viewers, Hold, and Resume, then counted only
+45,952 of 48,000 requested interleaved audio samples after Resume. The final
+run used the existing Hold probe's decoded-sample clock and passed with
+two Chrome viewers, 30 seconds of timed playback, silent Hold, restored audio,
+publisher stalls, Stop with advancing private video, and 19 owned processes
+accounted for at shutdown. The packaged sample also passed Force Quit cleanup.
+
+The full repeat of `scripts/check.sh` passed with the final developer app's
+bundled helpers. It ran 395 XCTest cases with two default skips, 39 Python
+tests, 90 Node checks and all ten media probes. The large-keyframe probe
+decoded 547 frames over seven seconds with zero decoder errors. ScreenCaptureKit
+also passed the real window lifecycle probe. The package and its extracted ZIP
+passed signature, provenance and dependency audits. Physical transmitters,
+cameras and receivers remain outside these checks.
+
+The ad hoc signed developer ZIP was verified in private delivery
+`20261129T174407Z--6823346981c1`.
+[Performance developer build](https://drive.google.com/drive/folders/1-PX6wk6cWmmxOFUbQNxHGCrNeBn3x6T7)
+
+Local measurements and checks are under `build/logs/performance-loop-2026-11-29/`.
+
 ## Still screen sharing and idle work, 2026-11-27
 
 Seven GPT-6.2 Sol agents at xhigh effort audited capture, encoding,
