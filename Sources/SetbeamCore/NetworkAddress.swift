@@ -77,8 +77,14 @@ public struct NetworkAddress: Hashable, Identifiable, Sendable {
                 }
             }
         }
+        guard result.count > 1 else { return result }
+        // Classify from one SystemConfiguration snapshot for the whole sort.
+        let wireless = Set((SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? []).compactMap { item -> String? in
+            guard (SCNetworkInterfaceGetInterfaceType(item) as String?) == (kSCNetworkInterfaceTypeIEEE80211 as String) else { return nil }
+            return SCNetworkInterfaceGetBSDName(item) as String?
+        })
         return result.sorted { a, b in
-            let aWireless = Self.details(a.interface).1, bWireless = Self.details(b.interface).1
+            let aWireless = wireless.contains(a.interface), bWireless = wireless.contains(b.interface)
             if aWireless != bWireless { return !aWireless }
             return a.interface < b.interface
         }
