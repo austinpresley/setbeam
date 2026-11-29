@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreVideo
 import Darwin
 import SetbeamCore
 import XCTest
@@ -7,6 +8,7 @@ import XCTest
 
 /// Opt-in endurance check of the same native preview and sharing runtime as the app.
 /// SETBEAM_MEMORY_SOAK_SECONDS=1800 swift test -c release --filter SharingMemorySoakTests
+/// SETBEAM_MEMORY_RESTART_PREVIEW=1 retains pictures across the preview restarts.
 final class SharingMemorySoakTests: XCTestCase {
     @MainActor func testSharingMemoryRemainsBounded() async throws {
         let environment = ProcessInfo.processInfo.environment
@@ -21,6 +23,7 @@ final class SharingMemorySoakTests: XCTestCase {
         let player = NativePreview(tools: tools)
         let outgoing = NativePreview(audioEnabled: false, width: 480, frameRate: 8, tools: tools)
         let gateway = ViewerGateway(assets: AppAssets.viewerAssets)
+        let exerciseDecoderRestarts = environment["SETBEAM_MEMORY_RESTART_PREVIEW"] == "1"
         defer { if let path = environment["SETBEAM_MEMORY_CONTROL"] { try? FileManager.default.removeItem(atPath: path) } }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -75,6 +78,7 @@ final class SharingMemorySoakTests: XCTestCase {
             }
             let baseline = try SoakProcess.footprint(getpid()), began = Date()
             var peak = baseline, measurements: [[String: Any]] = [], previousFrames = player.diagnostics.presentedFrames
+            var retiredPictures: [PreviewPicture] = []
             var nextTransition = 0
             while Date().timeIntervalSince(began) < duration {
                 let elapsed = Date().timeIntervalSince(began)
@@ -87,6 +91,22 @@ final class SharingMemorySoakTests: XCTestCase {
                     nextTransition += 1
                     try await runtime.setHold(nextTransition % 2 == 1)
                     _ = try await waitFor { $0.sourceAvailable && $0.audienceAvailable }
+                    if exerciseDecoderRestarts {
+                        // Model a renderer retaining a buffer from a retired helper.
+                        let previous = try XCTUnwrap(player.decoderGeneration)
+                        retiredPictures.append(try XCTUnwrap(player.picture))
+                        player.retry()
+                        let deadline = ContinuousClock.now + .seconds(12)
+                        while ContinuousClock.now < deadline {
+                            if let current = player.decoderGeneration, current != previous,
+                               player.freshPicture(for: current) != nil { break }
+                            try await Task.sleep(for: .milliseconds(100))
+                        }
+                        let current = try XCTUnwrap(player.decoderGeneration)
+                        XCTAssertNotEqual(current, previous)
+                        XCTAssertNotNil(player.freshPicture(for: current))
+                        previousFrames = player.diagnostics.presentedFrames
+                    }
                 }
                 let snapshot = await runtime.snapshot()
                 publish(snapshot); player.checkHealth(sourceAvailable: snapshot.sourceAvailable)
@@ -101,7 +121,8 @@ final class SharingMemorySoakTests: XCTestCase {
                                      "frames": player.diagnostics.presentedFrames, "queueBytes": player.diagnostics.videoQueueBytes,
                                      "mallocLiveBytes": UInt64(heap.size_in_use), "mallocReservedBytes": UInt64(heap.size_allocated),
                                      "width": player.diagnostics.width, "height": player.diagnostics.height,
-                                     "hold": snapshot.session.holding, "viewerCount": gateway.viewers.count, "helperCount": pids.count])
+                                     "hold": snapshot.session.holding, "viewerCount": gateway.viewers.count, "helperCount": pids.count,
+                                     "retiredPictures": retiredPictures.count])
                 if let path = environment["SETBEAM_MEMORY_REPORT"] {
                     try JSONSerialization.data(withJSONObject: ["durationSeconds": elapsed, "source": source.label,
                                                                 "baselineBytes": baseline, "warmupPeakBytes": warmupPeak, "peakBytes": peak, "samples": measurements],
@@ -122,9 +143,11 @@ final class SharingMemorySoakTests: XCTestCase {
             func mean(_ values: ArraySlice<[String: Any]>) -> Double {
                 values.reduce(0) { $0 + Double($1["appBytes"] as! UInt64) } / Double(values.count)
             }
-            XCTAssertLessThanOrEqual(mean(measurements.suffix(quarter)), mean(measurements.prefix(quarter)) + 32 * 1024 * 1024,
+            let retainedBytes = retiredPictures.reduce(0) { $0 + CVPixelBufferGetDataSize($1.pixelBuffer) }
+            XCTAssertLessThanOrEqual(mean(measurements.suffix(quarter)), mean(measurements.prefix(quarter)) + Double(32 * 1024 * 1024 + retainedBytes),
                                      "The final quarter must not retain the cumulative video bytes sent during the soak.")
             await runtime.stopSharing()
+            retiredPictures.removeAll()
             let before = player.diagnostics.presentedFrames
             try await Task.sleep(nanoseconds: 2_000_000_000)
             XCTAssertGreaterThan(player.diagnostics.presentedFrames, before, "Stop Sharing must preserve local monitoring.")
