@@ -236,6 +236,9 @@ final class ShortAddressListenerTests: XCTestCase {
     private func exchange(address: String, port: UInt16, _ request: String) throws -> String? {
         let fd = socket(AF_INET, SOCK_STREAM, 0); guard fd >= 0 else { throw SetbeamError.unavailable("socket") }
         defer { close(fd) }
+        // The listener may close a mismatched destination before the client sends.
+        var noSignal: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
         var timeout = timeval(tv_sec: 3, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         var target = sockaddr_in(); target.sin_len = UInt8(MemoryLayout<sockaddr_in>.size); target.sin_family = sa_family_t(AF_INET)
