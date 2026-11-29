@@ -29,8 +29,6 @@ async function join(browser, url, errors) {
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(redact(error.message)));
     await page.goto(url, {timeout: 15000});
-    await page.locator('#join-name').fill('Memory test ' + name);
-    await page.locator('#join-submit').click();
     await page.waitForFunction(() => document.getElementById('state').textContent === 'Live feed' && document.querySelector('video').currentTime > 1, null, {timeout: 30000});
     return {page, name};
   }));

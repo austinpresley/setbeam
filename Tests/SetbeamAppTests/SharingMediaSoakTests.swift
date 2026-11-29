@@ -103,7 +103,7 @@ final class SharingMediaSoakTests: XCTestCase {
             let pcm = scratch.appendingPathComponent("audio.pcm")
             defer { try? FileManager.default.removeItem(at: pcm) }
             let audience = await runtime.localRTSP("live")
-            try await ffmpeg(["-y", "-rtsp_transport", "tcp", "-i", audience, "-map", "0:a:0", "-t", "0.5",
+            try await ffmpeg(["-y", "-rtsp_transport", "tcp", "-i", audience, "-map", "0:a:0", "-af", "asetpts=N/SR/TB", "-t", "0.5",
                 "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", "-f", "s16le", pcm.path], label)
             let bytes = [UInt8](try Data(contentsOf: pcm))
             let peak = stride(from: 0, to: bytes.count - 1, by: 2).reduce(0) { peak, index in
