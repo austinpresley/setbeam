@@ -209,10 +209,11 @@ private final class PreviewPlayback: @unchecked Sendable {
     private var stats = PreviewPlaybackStats()
     private var stopped = false, muted: Bool, audioBusy = false
     private var audioAppliedEpoch: UInt64?
-    private var latestImage: PreviewPicture?, deliveryPending = false
+    private var readyPicture: (image: PreviewPicture, pts: Double, width: Int, height: Int)?
+    private var deferredFrame: PreviewPacket?
+    // One handoff stays pending across the main callback and any deferred copy.
+    private var deliveryPending = false
     private let pictures: PreviewPicturePool
-    private var latestPTS = 0.0
-    private var latestWidth = 0, latestHeight = 0
     private let audioEnabled: Bool
     private let synchronizer = AVSampleBufferRenderSynchronizer()
     private var audioRenderer: AVSampleBufferAudioRenderer?
@@ -250,7 +251,11 @@ private final class PreviewPlayback: @unchecked Sendable {
                 guard !stopped, packet.kind != .audio || recordAudioEpoch == inbox.audioEpoch else { return }
                 let epoch = inbox.audioEpoch
                 inbox.append(packet)
-                if epoch != inbox.audioEpoch { pauseAudioClock(); clearAudioStatus() }
+                if epoch != inbox.audioEpoch {
+                    discardPendingPictures()
+                    pauseAudioClock()
+                    clearAudioStatus()
+                }
                 // A new picture can change the deadline or require a new clock anchor.
                 if (!audioEnabled || muted), packet.kind == .video { timer.schedule(deadline: .now()) }
             }
@@ -278,6 +283,14 @@ private final class PreviewPlayback: @unchecked Sendable {
     private func clearAudioStatus() {
         stats.audioRendering = false
         stats.audioPTS = 0
+    }
+
+    private func discardPendingPictures() {
+        // Keep the queued handoff available to deliver from the next clock anchor.
+        if readyPicture != nil { stats.droppedPresentationFrames += 1 }
+        if deferredFrame != nil { stats.droppedPresentationFrames += 1 }
+        readyPicture = nil
+        deferredFrame = nil
     }
 
     // Keep advancing video on the host clock while the old audio renderer is
@@ -315,6 +328,7 @@ private final class PreviewPlayback: @unchecked Sendable {
         let clock = playbackTime()
         if PreviewPlaybackTiming.needsAnchor(inbox, anchored: anchor != nil, clock: clock), let latest = inbox.video.last {
             if anchor != nil {
+                discardPendingPictures()
                 pauseAudioClock()
                 inbox.invalidateAudio()
                 clearAudioStatus()
@@ -330,7 +344,12 @@ private final class PreviewPlayback: @unchecked Sendable {
             stats.clockResets += 1
         }
         let now = playbackTime()
-        let frame = anchor != nil ? inbox.takeVideo(at: now) : nil
+        var frame = anchor != nil ? inbox.takeVideo(at: now) : nil
+        if deliveryPending, let due = frame {
+            if deferredFrame != nil { stats.droppedPresentationFrames += 1 }
+            deferredFrame = due
+            frame = nil
+        }
         // Silent or muted playback wakes on arrival and at the next picture's deadline.
         // Rearm under the same lock as consume so an arrival cannot lose its wakeup.
         if (!audioEnabled || muted), let delay = PreviewPlaybackTiming.nextVideoWakeDelay(inbox, clock: now) {
@@ -341,30 +360,56 @@ private final class PreviewPlayback: @unchecked Sendable {
         if shouldAudio { audioBusy = true }
         lock.unlock()
         if shouldAudio { audioQueue.async { [weak self] in self?.renderAudio() } }
-        if let frame, let image = pictures.makePicture(frame) {
-            lock.lock()
-            guard !stopped else { lock.unlock(); return }
-            if latestImage != nil { stats.droppedPresentationFrames += 1 }
-            latestImage = image; latestPTS = frame.seconds
-            latestWidth = frame.width; latestHeight = frame.height
-            let schedule = !deliveryPending; deliveryPending = true; lock.unlock()
-            if schedule {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.lock.lock(); let latest = self.stopped ? nil : self.latestImage
-                    if latest != nil {
-                        self.stats.publishedFrames += 1; self.stats.presentedPTS = self.latestPTS
-                        self.stats.width = self.latestWidth; self.stats.height = self.latestHeight
-                        self.stats.videoClockError = self.playbackTime() - self.latestPTS
-                    }
-                    self.latestImage = nil; self.deliveryPending = false; self.lock.unlock()
-                    if let latest { self.onFrame(latest) }
-                }
-            }
-        } else if frame != nil {
-            lock.lock(); stats.droppedPresentationFrames += 1; lock.unlock()
-        }
+        if let frame { copyForDelivery(frame, preferDeferred: true) }
     }
+
+    private func copyForDelivery(_ frame: PreviewPacket, preferDeferred: Bool) {
+        let image = pictures.makePicture(frame)
+        lock.lock()
+        guard !stopped else { lock.unlock(); return }
+        guard let image, !inbox.discontinuity else {
+            stats.droppedPresentationFrames += 1
+            deliveryPending = false
+            lock.unlock()
+            return
+        }
+        readyPicture = (image, frame.seconds, frame.width, frame.height)
+        deliveryPending = true
+        lock.unlock()
+        DispatchQueue.main.async { [weak self] in self?.deliverPicture(preferDeferred: preferDeferred) }
+    }
+
+    @MainActor private func deliverPicture(preferDeferred: Bool) {
+        lock.lock()
+        guard !stopped else { lock.unlock(); return }
+        let hasDeferred = deferredFrame != nil
+        // Refresh an immediate copy after a stall. Publish a requested copy on
+        // its return so an ongoing backlog cannot keep postponing delivery.
+        let picture = preferDeferred && hasDeferred ? nil : readyPicture
+        if let picture {
+            stats.publishedFrames += 1; stats.presentedPTS = picture.pts
+            stats.width = picture.width; stats.height = picture.height
+            stats.videoClockError = playbackTime() - picture.pts
+        } else if readyPicture != nil {
+            stats.droppedPresentationFrames += 1
+        }
+        readyPicture = nil
+        deliveryPending = hasDeferred
+        lock.unlock()
+        if let picture { onFrame(picture.image) }
+        // This wakeup also delivers the last due packet when the source goes still.
+        if hasDeferred { videoQueue.async { [weak self] in self?.copyDeferredFrame() } }
+    }
+
+    private func copyDeferredFrame() {
+        lock.lock()
+        let frame = deferredFrame
+        deferredFrame = nil
+        if frame == nil { deliveryPending = false }
+        lock.unlock()
+        if let frame { copyForDelivery(frame, preferDeferred: false) }
+    }
+
     private func renderAudio() {
         lock.lock()
         let epoch = inbox.audioEpoch
@@ -472,7 +517,7 @@ private final class PreviewPlayback: @unchecked Sendable {
     }
     func stop() {
         lock.lock()
-        stopped = true; latestImage = nil; inbox.clearMedia(); timer.cancel()
+        stopped = true; discardPendingPictures(); inbox.clearMedia(); timer.cancel()
         lock.unlock()
         videoQueue.async { [self] in synchronizer.setRate(0, time: .invalid) }
         audioQueue.async { [self] in

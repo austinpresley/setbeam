@@ -100,10 +100,10 @@ must satisfy this browser contract before the audience output is ready.
 
 The separate bundled `setbeam-preview` helper links the pinned FFmpeg libraries
 and decodes the private local RTSP relay once. A versioned, bounded pipe carries
-NV12 video and stereo Float32 PCM with source presentation timestamps. Each
-picture is copied into a pooled IOSurface pixel buffer that the main window,
-floating preview, and current-source thumbnails show through
-AVSampleBufferDisplayLayer. When the decoded NV12 planes already match the
+NV12 video and stereo Float32 PCM with source presentation timestamps. The
+video queue copies selected pictures into pooled IOSurface pixel buffers.
+The main window, floating preview, and current-source thumbnails display
+them through AVSampleBufferDisplayLayer. When decoded NV12 planes match the
 packed pipe format, the helper writes them directly. Resizing, padding and
 other pixel formats use the existing conversion. Each frame carries sample
 aspect and supported range, matrix, primaries and transfer tags. The helper
@@ -115,8 +115,10 @@ ceiling shared across formats and decoder restarts.
 The native preview reads up to 64 KiB from a ready decoder pipe in one read.
 It returns available bytes immediately, even for a small or sparse picture.
 Pipe packet assembly, pixel copies and sample creation run outside the
-playback inbox lock. One pending picture on the UI handoff can be replaced
-by a newer one. AppKit layers subscribe directly to pictures. SwiftUI
+playback inbox lock. While a main-queue delivery is pending, the video queue
+retains only the newest due raw packet. The main queue requests its copy even
+if the source goes still. A clock reset drops work from the previous anchor.
+AppKit layers subscribe directly to pictures. SwiftUI
 observes changes in picture availability and size. Publication and each
 visible layer's accepted enqueue count are measured separately. A blocked
 layer reoffers the latest picture and can flush twice per stall. Hidden,
