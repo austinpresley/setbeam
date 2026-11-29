@@ -4,6 +4,19 @@ import ImageIO
 import SetbeamCore
 
 enum LocalFrameExport {
+    @MainActor static func readRelayPicture(url: String, tools: URL = AppAssets.runtimePaths.tools) async throws -> PreviewPicture {
+        let reader = NativePreview(audioEnabled: false, tools: tools)
+        defer { reader.stop(retireInBackground: true) }
+        try reader.start(url: url)
+        reader.checkHealth(sourceAvailable: true)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < deadline {
+            if let generation = reader.decoderGeneration, let picture = reader.freshPicture(for: generation) { return picture }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw SetbeamError.unavailable("The private relay did not produce a picture to save.")
+    }
+
     static func save(_ picture: PreviewPicture, to destination: URL) throws {
         let original = CIImage(cvPixelBuffer: picture.pixelBuffer)
         let width = original.extent.width, height = original.extent.height

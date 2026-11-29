@@ -300,7 +300,14 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
         if setup?.kind == .accsoon, let ssid = setup?.sourceWiFi, !ssid.isEmpty { return "Join \(ssid), then scan to watch." }
         return "Join the same Wi-Fi as this Mac, then scan to watch."
     }
-    var localReady: Bool { state.sourceAvailable && nativePreviewPlaying }
+    private var localPictureFresh: Bool {
+        if runtime.directScreenPreview != nil, currentRuntime?.source.isMacCapture == true {
+            guard let generation = currentRuntime?.readyScreenPreviewGeneration else { return false }
+            return localPlayer.hasFreshScreenPicture(for: generation)
+        }
+        return nativePreviewPlaying
+    }
+    var localReady: Bool { state.sourceAvailable && localPictureFresh }
     var floatingPresentation: FloatingPreviewState {
         FloatingPreviewState(session: state, control: audienceControl, localReady: localReady, busy: busy,
                              starting: startingSharing, stopping: stoppingSharing, viewers: viewers)
@@ -607,7 +614,7 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
             for await snapshot in await runtime.updates() {
                 guard !Task.isCancelled, let self, !self.shuttingDown else { return }
                 self.apply(snapshot)
-                self.localPlayer.checkHealth(sourceAvailable: snapshot.sourceAvailable)
+                self.localPlayer.checkHealth(sourceAvailable: snapshot.sourceAvailable, screenGeneration: snapshot.readyScreenPreviewGeneration)
                 self.publishGatewayState()
                 self.confirmSetupIfReady()
             }
@@ -952,7 +959,13 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
             incomingServer = destination.server; incomingStreamKey = destination.streamKey
         }
         apply(snapshot)
-        if state.monitoring, !nativePreviewPlaying { try localPlayer.start(url: localURL) }
+        guard state.monitoring else { return }
+        if snapshot.source.isMacCapture, let directPreview = runtime.directScreenPreview {
+            localPlayer.start(screenPreview: directPreview, fallbackURL: localURL)
+            localPlayer.checkHealth(sourceAvailable: snapshot.sourceAvailable, screenGeneration: snapshot.readyScreenPreviewGeneration)
+        } else if !nativePreviewPlaying {
+            try localPlayer.start(url: localURL)
+        }
     }
 
     func returnToPreviousSource() {
@@ -984,7 +997,7 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
         }
     }
     private func confirmSetupIfReady() {
-        guard !preparingConnection, !setupConfirmed, !rememberFailed, readiness.observe(sourceFresh: state.sourceAvailable, previewFresh: nativePreviewPlaying), let setup else { return }
+        guard !preparingConnection, !setupConfirmed, !rememberFailed, readiness.observe(sourceFresh: state.sourceAvailable, previewFresh: localPictureFresh), let setup else { return }
         guard rememberSetup, !integration else { setupConfirmed = true; return }
         do {
             if setup.kind == .network || setup.kind == .incoming {
@@ -1698,15 +1711,30 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
     private var savingFrame = false
     func saveFrame() {
         guard localReady, !savingFrame else { return }
-        guard let generation = localPlayer.decoderGeneration, let picture = localPlayer.freshPicture(for: generation) else {
+        let relayPicture = localPlayer.decoderGeneration.flatMap { localPlayer.freshPicture(for: $0) }
+        let screenGeneration = currentRuntime?.readyScreenPreviewGeneration
+        guard relayPicture != nil || screenGeneration != nil else {
             error = "The frame could not be saved. Wait for the picture and try again."
             return
         }
         savingFrame = true
-        let panel = NSSavePanel(); panel.nameFieldStringValue = "\(title.isEmpty ? "Setbeam" : title)-frame.jpg"; panel.allowedContentTypes = [.jpeg]
-        guard panel.runModal() == .OK, let destination = panel.url else { savingFrame = false; return }
         Task {
             defer { savingFrame = false }
+            let picture: PreviewPicture
+            if let relayPicture { picture = relayPicture }
+            else {
+                do {
+                    picture = try await LocalFrameExport.readRelayPicture(url: runtime.localRTSP())
+                    guard !shuttingDown, let screenGeneration, currentRuntime?.readyScreenPreviewGeneration == screenGeneration,
+                          localPlayer.hasFreshScreenPicture(for: screenGeneration) else { throw CancellationError() }
+                } catch {
+                    if !shuttingDown { self.error = "The frame could not be saved. Wait for the picture and try again." }
+                    return
+                }
+            }
+            guard !shuttingDown else { return }
+            let panel = NSSavePanel(); panel.nameFieldStringValue = "\(title.isEmpty ? "Setbeam" : title)-frame.jpg"; panel.allowedContentTypes = [.jpeg]
+            guard panel.runModal() == .OK, let destination = panel.url else { return }
             do {
                 try await Task.detached(priority: .userInitiated) { try LocalFrameExport.save(picture, to: destination) }.value
             } catch {

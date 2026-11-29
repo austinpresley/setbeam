@@ -174,6 +174,8 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
     private let queue = DispatchQueue(label: "app.setbeam.screen")
     private let queueKey = DispatchSpecificKey<Void>()
     private let retirement: ScreenCaptureRetirement
+    private let directPreview: DirectScreenPreview?
+    let previewGeneration: UUID?
     private var stream: SCStream?
     private var startup: Task<Void, Error>?
     private var retired = false
@@ -183,6 +185,8 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
     private var encoder: ScreenEncoder?
     private var writer: VideoPipeWriter?
     private var pixel: CVPixelBuffer?
+    private var capturePTS = CMTime.invalid, captureDuration = CMTime.invalid
+    private var previewFormat: (width: Int, height: Int, frameRate: Int)?
     private var cadence = ScreenFrameCadence()
     private var adaptiveCadence = false
     private var timer: DispatchSourceTimer?
@@ -194,12 +198,14 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
     private var highlightedPixel: CVPixelBuffer?
     private var cursorCompositor: PresenterCursorHighlight?
     private var encoderTick: UInt64 = 0
-    private var windowValidation: (tick: UInt64, frame: PresenterCursorFrame, pixel: CVPixelBuffer)?
+    private var windowValidation: (tick: UInt64, frame: PresenterCursorFrame, pixel: CVPixelBuffer, pts: CMTime, duration: CMTime)?
 
     public override convenience init() { self.init(retirement: ScreenCaptureRetirement()) }
 
-    init(retirement: ScreenCaptureRetirement) {
+    init(retirement: ScreenCaptureRetirement, directPreview: DirectScreenPreview? = nil) {
         self.retirement = retirement
+        self.directPreview = directPreview
+        previewGeneration = directPreview.map { _ in UUID() }
         super.init()
         queue.setSpecific(key: queueKey, value: ())
     }
@@ -321,6 +327,10 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
             self.cursorSource = cursorSource
             self.displayMode = displayMode
             cadence = ScreenFrameCadence(frameRate: fps)
+            if let previewGeneration {
+                previewFormat = (width, height, fps)
+                directPreview?.begin(previewGeneration)
+            }
             active = true
             let clock = DispatchSource.makeTimerSource(queue: queue)
             clock.setEventHandler { [weak self] in self?.encodeLatestFrame() }
@@ -359,6 +369,10 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
             let changed = adaptiveCadence && (cursorHighlightEnabled || (pixel.map { !ScreenPixels.equal($0, image) } ?? true))
             clearCursorFrame()
             pixel = image
+            if directPreview != nil {
+                capturePTS = sampleBuffer.presentationTimeStamp
+                captureDuration = sampleBuffer.duration
+            }
             if changed {
                 cadence.pictureChanged(at: ProcessInfo.processInfo.systemUptime)
                 scheduleAdaptiveTimer()
@@ -369,6 +383,7 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
                 pixel = nil
                 clearCursorFrame()
                 windowValidation = nil
+                if let previewGeneration { directPreview?.clear(previewGeneration) }
                 // A regained picture starts with a keyframe. Discard old completions.
                 encoder?.resetAfterPictureLoss()
                 scheduleAdaptiveTimer()
@@ -415,21 +430,21 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
         if adaptiveCadence { cadence.attempted(at: now, submitted: accepts) }
         guard accepts else { windowValidation = nil; return }
         encoderTick &+= 1
-        guard let cursorFrame, let cursorSource else { encoder?.encode(pixel, uptime: now); return }
+        guard let cursorFrame, let cursorSource else { submit(pixel, uptime: now); return }
         switch cursorSource {
         case .display:
             // Revalidate even when the encoder repeats an idle capture.
             guard cursorSource.permitsDisplayRing(on: cursorFrame) else {
-                clearCursorFrame(); encoder?.encode(pixel, uptime: now); return
+                clearCursorFrame(); submit(pixel, uptime: now); return
             }
             if highlightedPixel == nil { highlightedPixel = highlight(cursorFrame, on: pixel) }
-            encoder?.encode(highlightedPixel ?? pixel, uptime: now)
+            submit(highlightedPixel ?? pixel, uptime: now)
         case .window(let identity):
             // Main-actor hit testing must not block the capture queue. If it spans
             // a later encoding tick, encode normally and discard the late result.
-            guard windowValidation == nil else { encoder?.encode(pixel, uptime: now); return }
+            guard windowValidation == nil else { submit(pixel, uptime: now); return }
             let tick = encoderTick
-            windowValidation = (tick, cursorFrame, pixel)
+            windowValidation = (tick, cursorFrame, pixel, capturePTS, captureDuration)
             Task { @MainActor [weak self] in
                 let hit = PresenterCursorSource.windowCursorHit(identity, for: cursorFrame)
                 self?.queue.async { [weak self] in self?.finishWindowValidation(tick, hit: hit) }
@@ -445,9 +460,19 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
         guard let hit, let pointer = CGEvent(source: nil)?.location,
               abs(hit.x - pointer.x) <= 4, abs(hit.y - pointer.y) <= 4,
               pending.frame.acceptsCurrentCursor(pointer, now: CMClockGetTime(CMClockGetHostTimeClock())) else {
-            encoder?.encode(pending.pixel, uptime: now); return
+            submit(pending.pixel, uptime: now, pts: pending.pts, duration: pending.duration); return
         }
-        encoder?.encode(highlight(pending.frame, on: pending.pixel), uptime: now)
+        submit(highlight(pending.frame, on: pending.pixel), uptime: now, pts: pending.pts, duration: pending.duration)
+    }
+
+    private func submit(_ picture: CVPixelBuffer, uptime: Double, pts: CMTime? = nil, duration: CMTime? = nil) {
+        guard let encoder else { return }
+        encoder.encode(picture, uptime: uptime)
+        if let previewGeneration, let previewFormat,
+           CVPixelBufferGetWidth(picture) == previewFormat.width, CVPixelBufferGetHeight(picture) == previewFormat.height {
+            directPreview?.submit(picture, generation: previewGeneration, capturePTS: pts ?? capturePTS,
+                                  duration: duration ?? captureDuration, frameRate: previewFormat.frameRate)
+        }
     }
 
     private func highlight(_ frame: PresenterCursorFrame, on pixel: CVPixelBuffer) -> CVPixelBuffer {
@@ -474,6 +499,7 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
 
     private func clearOutput() {
         active = false; timer?.cancel(); timer = nil; timerSchedule = nil; pixel = nil
+        if let previewGeneration { directPreview?.retire(previewGeneration) }
         clearCursorFrame(); cursorSource = nil; cursorCompositor = nil
         windowValidation = nil
         writer?.close(); writer = nil; encoder?.invalidate(); encoder = nil

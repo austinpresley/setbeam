@@ -169,6 +169,16 @@ The replacement preview starts once retirement finishes.
 Guest permission grants read access
 only to the audience output. Control and publishing credentials are private.
 
+With `SETBEAM_DIRECT_SCREEN_PREVIEW=1`, the Mac display and window monitor
+uses the picture selected at the ScreenEncoder handoff. A three-buffer
+NV12 pool supplies the same app-owned picture to every local renderer.
+The newest submission carries its capture timestamp and a monotonic
+freshness clock. Capture loss or replacement clears delivery. Setup and
+Go Live still require private relay readiness for the same capture
+generation. The private relay supplies Save Frame and backs up local
+presentation if the direct path stays unavailable. The audience encode and
+outgoing thumbnail continue to use their relay paths.
+
 Each run has a private directory and explicit process ownership. Packaged helpers run in owned process groups through a bundled supervisor that watches the app and terminates its group after parent exit, including Force Quit. The controller also cleans the group after an unexpected supervisor exit. Runtime
 state stays outside the signed app bundle and repository. Dependency versions,
 source provenance, and build flags are recorded with the bundle tooling.

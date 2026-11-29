@@ -3,8 +3,7 @@ import AVFoundation
 import Combine
 import SetbeamCore
 
-/// One timestamped decode of the private relay serves the main and floating windows.
-/// Audio and picture use the same native playback clock. Audience controls never touch it.
+/// One local picture feed serves the main and floating windows.
 @MainActor final class NativePreview: ObservableObject {
     @Published private(set) var pictureSize: NSSize?
     private let frames = CurrentValueSubject<PreviewPicture?, Never>(nil)
@@ -26,6 +25,8 @@ import SetbeamCore
     private var soundRequestedAt: Date?
     private var soundFailureReported = false
     private var sourceReady = false
+    var readyScreenPreviewGeneration: UUID?
+    var directScreen: DirectScreenPlayback?
     private var watchdog: Task<Void, Never>?
     /// Decoder recovery must not reset the budget while old renderers retain buffers.
     private let pictureAllocations = PreviewBufferAllocations(limit: PreviewPicturePool.maximumBuffers)
@@ -39,7 +40,7 @@ import SetbeamCore
     }
     var onPlaybackState: ((Bool, String?) -> Void)?
     var onSoundUnavailable: ((String) -> Void)?
-    var diagnostics: PreviewPlaybackStats { playback?.snapshot() ?? PreviewPlaybackStats() }
+    var diagnostics: PreviewPlaybackStats { playback?.snapshot() ?? directScreen?.stats ?? PreviewPlaybackStats() }
     var muted = true {
         didSet {
             guard oldValue != muted else { return }
@@ -50,12 +51,20 @@ import SetbeamCore
 
     func start(url: String) throws {
         stop()
+        try startRelay(url: url)
+        startWatchdog()
+    }
+
+    func startRelay(url: String) throws {
         if softwareFallbackURL != url { softwareFallbackURL = nil }
         let run = FileManager.default.temporaryDirectory.appendingPathComponent("Setbeam-preview-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         directory = run; self.url = url
         do { try startDecoder(url: url, directory: run) }
-        catch { stop(); throw error }
+        catch { stopRelay(); throw error }
+    }
+
+    func startWatchdog() {
         watchdog = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 250_000_000)
@@ -84,8 +93,7 @@ import SetbeamCore
             guard let self, self.decoderGeneration == current else { return }
             self.pictureGeneration = current
             self.lastFrameAt = Date()
-            self.frames.send(frame)
-            if self.pictureSize != frame.size { self.pictureSize = frame.size }
+            self.setPicture(frame)
         }
         playback = output
         var arguments = [url]
@@ -100,8 +108,13 @@ import SetbeamCore
         decoderGeneration = current
     }
     /// Upstream availability is an observation. Decoder recovery runs on our own watchdog.
-    func checkHealth(sourceAvailable: Bool) { sourceReady = sourceAvailable; observeHealth() }
+    func checkHealth(sourceAvailable: Bool, screenGeneration: UUID? = nil) {
+        sourceReady = sourceAvailable
+        readyScreenPreviewGeneration = screenGeneration
+        observeHealth()
+    }
     private func observeHealth() {
+        if observeDirectScreenHealth() { return }
         let stats = diagnostics
         let playing = pictureIsFresh(stats: stats)
         onPlaybackState?(playing, playing ? nil : stats.error ?? decoder?.recentError)
@@ -124,19 +137,21 @@ import SetbeamCore
             retry()
         }
     }
-    private func writeTelemetry(stats: PreviewPlaybackStats, playing: Bool) {
+    func writeTelemetry(stats: PreviewPlaybackStats, playing: Bool) {
         let args = CommandLine.arguments
         guard audioEnabled, let index = args.firstIndex(of: "--native-preview-file"), index + 1 < args.count else { return }
         let floating = NSApp.windows.first { $0.title == "Setbeam Preview" }
         let visibleLayers = NSApp.windows.flatMap { window in
             window.contentView.map { Self.layerTelemetry(in: $0, window: window) } ?? []
         }
+        let direct = directScreen?.usingRelay == false
         let value: [String: Any] = ["visibleLayers": visibleLayers, "playing": playing, "ready": playing ? 4 : 0, "time": stats.presentedPTS,
-            "frames": stats.publishedFrames, "publishedFrames": stats.publishedFrames, "decodedFrames": stats.decodedFrames, "renderer": "native-timestamped-nv12",
+            "frames": stats.publishedFrames, "publishedFrames": stats.publishedFrames, "decodedFrames": stats.decodedFrames,
+            "renderer": direct ? "native-direct-screen-nv12" : "native-timestamped-nv12",
             "decoderRunning": decoder?.isRunning ?? false, "muted": muted, "audioOpening": !muted && !stats.audioRendering,
             "audioSamplesScheduled": stats.audioSamplesScheduled, "audioRendering": stats.audioRendering,
             "audioClockPTS": stats.audioClockPTS, "lastScheduledAudioPTS": stats.audioPTS,
-            "audioVideoClockShared": true, "videoPTS": stats.presentedPTS, "playbackClockPTS": stats.clockPTS,
+            "audioVideoClockShared": !direct, "videoPTS": stats.presentedPTS, "playbackClockPTS": stats.clockPTS,
             "videoClockErrorMilliseconds": stats.videoClockError * 1000,
             "width": stats.width, "height": stats.height, "sourceFPS": stats.sourceFPS,
             "videoQueueFrames": stats.videoQueueFrames, "videoQueueBytes": stats.videoQueueBytes,
@@ -164,13 +179,23 @@ import SetbeamCore
     }
     func stop(retireInBackground: Bool = false) {
         watchdog?.cancel(); watchdog = nil
+        directScreen?.updates?.cancel(); directScreen = nil
+        sourceReady = false; readyScreenPreviewGeneration = nil
+        stopRelay(retireInBackground: retireInBackground)
+        setPicture(nil)
+    }
+
+    func setPicture(_ picture: PreviewPicture?) {
+        frames.send(picture)
+        if pictureSize != picture?.size { pictureSize = picture?.size }
+    }
+
+    func stopRelay(retireInBackground: Bool = false) {
         decoderGeneration = nil; pictureGeneration = nil
         nextRetry = .distantPast
         let retiredDecoder = decoder, retiredDirectory = directory
         playback?.stop(); playback = nil; decoder = nil
-        directory = nil; url = nil; lastFrameAt = .distantPast; sourceReady = false
-        frames.send(nil)
-        if pictureSize != nil { pictureSize = nil }
+        directory = nil; url = nil; lastFrameAt = .distantPast
         let retire: @Sendable () -> Void = {
             retiredDecoder?.stop()
             if let retiredDirectory { try? FileManager.default.removeItem(at: retiredDirectory) }

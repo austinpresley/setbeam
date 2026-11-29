@@ -4,23 +4,23 @@ import Combine
 import SwiftUI
 
 /// One IOSurface-backed frame and its pixel-aspect-correct display size.
-/// Playback builds the sample off the main actor for all monitors to share.
+/// All monitors use the same display sample.
 final class PreviewPicture: @unchecked Sendable {
     let pixelBuffer: CVPixelBuffer
     let size: NSSize
     let displaySample: CMSampleBuffer?
 
-    init(pixelBuffer: CVPixelBuffer, size: NSSize) {
+    init(pixelBuffer: CVPixelBuffer, size: NSSize, pts: CMTime = .zero, duration: CMTime = .invalid) {
         self.pixelBuffer = pixelBuffer
         self.size = size
-        displaySample = Self.makeDisplaySample(pixelBuffer)
+        displaySample = Self.makeDisplaySample(pixelBuffer, pts: pts, duration: duration)
     }
 
-    private static func makeDisplaySample(_ pixelBuffer: CVPixelBuffer) -> CMSampleBuffer? {
+    private static func makeDisplaySample(_ pixelBuffer: CVPixelBuffer, pts: CMTime, duration: CMTime) -> CMSampleBuffer? {
         var format: CMVideoFormatDescription?
         guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pixelBuffer, formatDescriptionOut: &format) == noErr,
               let format else { return nil }
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var timing = CMSampleTimingInfo(duration: duration, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pixelBuffer, formatDescription: format,
               sampleTiming: &timing, sampleBufferOut: &sample) == noErr, let sample else { return nil }

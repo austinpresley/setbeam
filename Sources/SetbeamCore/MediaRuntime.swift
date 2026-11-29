@@ -19,6 +19,8 @@ public struct RuntimeSnapshot: Sendable {
     public let lastFrameAt: Date?
     public let message: String?
     public let preview: PlaybackDescriptor
+    /// The capture generation confirmed by private publisher progress and the local relay path.
+    public let readyScreenPreviewGeneration: UUID?
     public let audience: PlaybackDescriptor
     public let guestToken: String
     public let sourceHasAudio: Bool
@@ -36,6 +38,8 @@ public actor MediaRuntime {
     private var mediaServer: ManagedChild?
     private var screenCapture: MacScreenCapture?
     private let screenRetirement = ScreenCaptureRetirement()
+    public nonisolated let directScreenPreview: DirectScreenPreview?
+    private var readyScreenPreviewGeneration: UUID?
     private var sourcePublisher: ManagedChild?
     private var audiencePublisher: ManagedChild?
     private var audienceUsesVideoToolbox = false
@@ -95,6 +99,7 @@ public actor MediaRuntime {
     public init(paths: RuntimePaths, log: SessionLog = .shared,
                 pyroHNetworks: @escaping @Sendable () -> [PyroHNetwork] = { PyroHNetwork.connected() }) {
         self.paths = paths; self.log = log; self.pyroHNetworks = pyroHNetworks
+        directScreenPreview = ProcessInfo.processInfo.environment["SETBEAM_DIRECT_SCREEN_PREVIEW"] == "1" ? DirectScreenPreview() : nil
         beforeSourceConfigurationStep = { _ in }
         beforeViewerAccessStep = { _ in }
         let discovery = accsoonDiscovery
@@ -104,6 +109,7 @@ public actor MediaRuntime {
     init(paths: RuntimePaths, beforeSourceConfigurationStep: @escaping @Sendable (SourceConfigurationStep) async throws -> Void,
          beforeViewerAccessStep: @escaping @Sendable (ViewerAccessStep) async throws -> Void = { _ in }) {
         self.paths = paths; self.log = .shared
+        directScreenPreview = nil
         self.pyroHNetworks = { PyroHNetwork.connected() }
         self.beforeSourceConfigurationStep = beforeSourceConfigurationStep
         self.beforeViewerAccessStep = beforeViewerAccessStep
@@ -362,7 +368,7 @@ public actor MediaRuntime {
             // A closed or hidden window fails here, before any helper starts, so retries stay cheap.
             if case .macWindow(let identity) = source { try MacWindowLocator.require(identity) }
             let pipe = Pipe()
-            let capture = MacScreenCapture(retirement: screenRetirement)
+            let capture = MacScreenCapture(retirement: screenRetirement, directPreview: directScreenPreview)
             capture.setPresenterCursorHighlight(presenterCursorHighlight)
             do {
                 sourcePublisher = try child("Screen input", "ffmpeg", sourceArguments, standardInput: pipe.fileHandleForReading,
@@ -826,6 +832,7 @@ public actor MediaRuntime {
             audienceAvailable: sessionState.audienceAvailable, audienceRevision: audienceRevision, audienceGeneration: audienceGeneration,
             lastFrameAt: observedFrameAt, message: observedProblem,
             preview: PlaybackDescriptor(origin: "http://127.0.0.1:\(webPort)", path: "local", user: "preview", password: previewPassword),
+            readyScreenPreviewGeneration: sessionState.sourceAvailable ? readyScreenPreviewGeneration : nil,
             audience: PlaybackDescriptor(origin: "http://\(viewerAddress):\(webPort)", path: "live", user: "guest", password: guestPassword), guestToken: guestPassword,
             sourceHasAudio: observedSourceAudio, audienceHasAudio: observedAudienceAudio,
             presenterCursorHighlight: presenterCursorHighlight)
@@ -1051,6 +1058,7 @@ public actor MediaRuntime {
                 "frameAge": audiencePublisher?.lastVideoFrameAt.map { Date().timeIntervalSince($0) } ?? -1])
         }
         sessionState.updateSource(available: available); sessionState.updateAudience(available: audienceAvailable)
+        readyScreenPreviewGeneration = available ? screenCapture?.previewGeneration : nil
         observedFrameAt = lastFrame
         observedProblem = available ? nil : (pyroHPlayback?.problem ?? pyroHProblem ?? problem ?? screenError).map(Redaction.text)
         observedSourceAudio = available && MediaTracks.hasAudio(localPath?["tracks"] as? [String] ?? [])
@@ -1111,6 +1119,7 @@ public actor MediaRuntime {
         controllerFailures = 0
         audienceNeedsSoftware = false; audienceUsesVideoToolbox = false; audienceHardwareInput = nil
         sessionState.end(); observedFrameAt = nil; observedStage = .preparingMonitor
+        readyScreenPreviewGeneration = nil
         observedSourceAudio = false; observedAudienceAudio = false; observedProblem = nil
         accsoonReceiver.stop(); accsoonDiscovery.stop()
         audiencePublisher?.stop(); audiencePublisher = nil
