@@ -10,6 +10,8 @@ final class PresenceClient: @unchecked Sendable {
     var buffer = Data()
     var sending = false, dirty = false
     var sendStartedAt: Date?
+    /// Revision of the last queued snapshot if it was empty. A nonempty send clears this.
+    var lastEmptyRevision: Int?
     var closing = false
     var repliesInFlight = 0
     var repliesStartedAt: Date?
@@ -223,16 +225,19 @@ extension ViewerGateway {
         let (sends, observer, pointers, expiry) = lock.withLock { () -> ([(PresenceClient, Data)], (@Sendable ([SharedPointer]) -> Void)?, [SharedPointer], Date?) in
             presenceFlushScheduled = false
             let pointers = presence.pointers(now: now)
+            let revision = presence.revision
+            var frames = PointerSnapshotFrames(revision: revision, pointers: pointers)
             var sends: [(PresenceClient, Data)] = []
             for client in presenceClients.values {
                 guard let number = client.number else { continue }
+                let isEmpty = pointers.isEmpty || (pointers.count == 1 && pointers[0].number == number)
+                // Compare with the last enqueued snapshot, including the one in flight.
+                // Leave pending work intact until the send completion rechecks current state.
+                if isEmpty, client.lastEmptyRevision == revision { continue }
                 if client.sending { client.dirty = true; continue }
                 client.sending = true; client.sendStartedAt = now
-                let items = pointers.filter { $0.number != number }.map { pointer -> [String: Any] in
-                    ["n": pointer.number, "label": pointer.label, "color": pointer.color.rawValue, "x": pointer.x, "y": pointer.y,
-                     "ttl": Int((pointer.remaining * 1000).rounded(.down))]
-                }
-                sends.append((client, WebSocketFrame.encode(text: Self.json(["t": "pointers", "r": presence.revision, "items": items]))))
+                client.lastEmptyRevision = isEmpty ? revision : nil
+                sends.append((client, isEmpty ? frames.empty : frames.frame(excluding: number)))
             }
             let changed = !Self.samePointers(pointers, at: now, notifiedPointers, at: notifiedAt)
             if changed { notifiedPointers = pointers; notifiedAt = now }

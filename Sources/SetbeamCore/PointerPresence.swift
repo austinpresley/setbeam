@@ -129,6 +129,7 @@ struct PointerPresence {
             let remaining = Self.idle - now.timeIntervalSince(movedAt)
             return remaining > 0 ? (number, entry, position, remaining) : nil
         }.sorted { $0.0 < $1.0 }
+        guard !visible.isEmpty else { return [] }
         let counts = Dictionary(grouping: entries.values, by: { $0.name.lowercased() }).mapValues(\.count)
         return visible.map { number, entry, position, remaining in
             // Equal names stay separate people; the session number distinguishes them.
@@ -141,4 +142,38 @@ struct PointerPresence {
             .filter { $0 > now }.min()
     }
     static func label(_ name: String, number: Int, duplicate: Bool) -> String { duplicate ? "\(name) · \(number)" : name }
+}
+
+/// Encodes each visible pointer once per flush, in the order supplied by PointerPresence.
+struct PointerSnapshotFrames {
+    private let revision: Int
+    private let pointers: [SharedPointer]
+    private lazy var prefix = Data("{\"t\":\"pointers\",\"r\":\(revision),\"items\":[".utf8)
+    private static let suffix = Data("]}".utf8)
+    private lazy var rows = try? pointers.map { pointer in
+        (number: pointer.number, json: try JSONSerialization.data(withJSONObject: [
+            "n": pointer.number, "label": pointer.label, "color": pointer.color.rawValue, "x": pointer.x, "y": pointer.y,
+            "ttl": Int((pointer.remaining * 1000).rounded(.down))
+        ]))
+    }
+
+    init(revision: Int, pointers: [SharedPointer]) {
+        self.revision = revision
+        self.pointers = pointers
+    }
+
+    private(set) lazy var empty = WebSocketFrame.encode(opcode: 0x1, payload: prefix + Self.suffix)
+
+    mutating func frame(excluding number: Int) -> Data {
+        guard let rows else { return WebSocketFrame.encode(text: "{}") }
+        var payload = prefix
+        var needsComma = false
+        for row in rows where row.number != number {
+            if needsComma { payload.append(UInt8(ascii: ",")) }
+            payload.append(row.json)
+            needsComma = true
+        }
+        payload.append(Self.suffix)
+        return WebSocketFrame.encode(opcode: 0x1, payload: payload)
+    }
 }

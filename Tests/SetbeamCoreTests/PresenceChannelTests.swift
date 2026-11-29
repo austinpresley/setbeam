@@ -136,6 +136,47 @@ final class PresenceChannelTests: XCTestCase {
         XCTAssertTrue(native.last?.isEmpty ?? true)
     }
 
+    func testIdleSnapshotIsSentOncePerChannelAndRevisionWhilePongsContinue() async throws {
+        let pass = try await join()
+        let socket = PresenceSocket(port: port, token: token)
+        defer { socket.close() }
+        try await socket.send(["t": "hello", "pass": pass, "name": "Ana"])
+        let welcome = await socket.first { $0["t"] as? String == "welcome" }
+        let number = try XCTUnwrap(welcome?["n"] as? Int)
+        let initial = await socket.receive()
+        XCTAssertEqual(initial?["r"] as? Int, 1)
+        XCTAssertEqual((initial?["items"] as? [Any])?.count, 0)
+
+        let pong = expectation(description: "WebSocket pong")
+        socket.task.sendPing { error in
+            XCTAssertNil(error)
+            pong.fulfill()
+        }
+        await fulfillment(of: [pong], timeout: 2)
+        let idle = await socket.receive(timeout: 0.2)
+        XCTAssertNil(idle, "A control ping should only produce a pong when idle")
+
+        try await socket.send(["t": "move", "x": 0.25, "y": 0.75, "r": 1])
+        let ownOnly = await socket.receive(timeout: 0.2)
+        XCTAssertNil(ownOnly, "A viewer's own pointer leaves its snapshot empty")
+        XCTAssertEqual(native.last?.map(\.number), [number])
+
+        host.update(session(revision: 2))
+        let nextRevision = await socket.receive()
+        XCTAssertEqual(nextRevision?["r"] as? Int, 2)
+        XCTAssertEqual((nextRevision?["items"] as? [Any])?.count, 0)
+
+        let replacement = PresenceSocket(port: port, token: token)
+        defer { replacement.close() }
+        try await replacement.send(["t": "hello", "pass": pass, "name": "Ana"])
+        let newWelcome = await replacement.first { $0["t"] as? String == "welcome" }
+        XCTAssertEqual(newWelcome?["n"] as? Int, number)
+        let fresh = await replacement.receive()
+        XCTAssertEqual(fresh?["r"] as? Int, 2)
+        XCTAssertEqual((fresh?["items"] as? [Any])?.count, 0)
+        XCTAssertEqual(host.lock.withLock { host.presenceClients.count }, 1)
+    }
+
     func testHoldPublisherRevisionAndRemovalClearPointers() async throws {
         host.setAccess(approval: true, pointers: true)
         // Under approval, participants need admission first.
@@ -202,6 +243,9 @@ final class PresenceChannelTests: XCTestCase {
         let shown = await b.first { !self.items($0).isEmpty }
         let ttl = try XCTUnwrap(items(shown).first?["ttl"] as? Int)
         XCTAssertGreaterThan(ttl, 3_000); XCTAssertLessThanOrEqual(ttl, 4_000)
+        try await a.send(["t": "ping"])
+        let refreshed = await b.first { !self.items($0).isEmpty }
+        XCTAssertLessThan(try XCTUnwrap(items(refreshed).first?["ttl"] as? Int), ttl)
         // Repeat the same position, like a heartbeat, without ever sending hide.
         let started = Date()
         while Date().timeIntervalSince(started) < 4.4 {
@@ -283,6 +327,50 @@ final class PresenceChannelTests: XCTestCase {
         host.lock.withLock { slow.sending = true; slow.sendStartedAt = Date().addingTimeInterval(-10) }
         try await Task.sleep(nanoseconds: 1_300_000_000)
         XCTAssertFalse(host.viewers.contains { $0.number == numberB && $0.pointing })
+    }
+
+    func testClearWhileSendSlotIsOccupiedFollowsOnlyAQueuedNonemptySnapshot() async throws {
+        let (a, _) = try await participant("Ana")
+        let (b, numberB) = try await participant("Ben")
+        defer { a.close(); b.close() }
+        let slow = try XCTUnwrap(host.lock.withLock { host.presenceClients.values.first { $0.number == numberB } })
+        let initial = await b.receive()
+        XCTAssertEqual((initial?["items"] as? [Any])?.count, 0)
+
+        for previouslyNonempty in [false, true] {
+            if previouslyNonempty {
+                try await a.send(["t": "move", "x": 0.25, "y": 0.5, "r": 1])
+                let nonempty = await b.first { !self.items($0).isEmpty }
+                XCTAssertNotNil(nonempty)
+            }
+            let available = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                self.host.lock.withLock { !slow.sending }
+            }, object: nil)
+            await fulfillment(of: [available], timeout: 2)
+            host.lock.withLock { slow.sending = true; slow.sendStartedAt = Date() }
+
+            let moved = expectation(description: "Move observed while the send slot is occupied")
+            let cleared = expectation(description: "Clear observed while the send slot is occupied")
+            host.onPointers = { pointers in
+                if pointers.first?.x == 0.75 { moved.fulfill() }
+                if pointers.isEmpty { cleared.fulfill() }
+            }
+            try await a.send(["t": "move", "x": 0.75, "y": 0.5, "r": 1])
+            await fulfillment(of: [moved], timeout: 2)
+            if previouslyNonempty { host.update(session(state: .stopped)) }
+            else { try await a.send(["t": "hide"]) }
+            await fulfillment(of: [cleared], timeout: 2)
+            XCTAssertTrue(host.lock.withLock { slow.dirty })
+
+            host.presenceSent(slow, error: nil)
+            let next = await b.receive(timeout: 0.4)
+            if previouslyNonempty {
+                XCTAssertEqual(next?["r"] as? Int, 1)
+                XCTAssertEqual((next?["items"] as? [Any])?.count, 0, "Stop must clear the last visible snapshot")
+            } else {
+                XCTAssertNil(next, "The transient pointer was coalesced before it reached the wire")
+            }
+        }
     }
 
     /// A viewer admitted without a name before approval was turned on can still point (A4).

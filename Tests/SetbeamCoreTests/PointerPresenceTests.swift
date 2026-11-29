@@ -138,6 +138,32 @@ final class WebSocketFrameTests: XCTestCase {
         XCTAssertNil(WebSocketFrame.acceptKey(for: "short"))
     }
 
+    func testPointerSnapshotsPreserveJSONValuesAndOrderForEachRecipient() throws {
+        let label = #"Zoë "Ａ" / \ 🎥"#
+        let pointers = [
+            SharedPointer(number: 2, label: label, color: .cyan, x: 0, y: 1, remaining: 3.9999),
+            SharedPointer(number: 5, label: "Sam · 5", color: .pink, x: 0.25, y: 0.75, remaining: 1.2349),
+            SharedPointer(number: 9, label: "sam · 9", color: .pink, x: 1e-8, y: 0.5, remaining: 0.0009)
+        ]
+        let rows: [[String: Any]] = [
+            ["n": 2, "label": label, "color": "cyan", "x": 0, "y": 1, "ttl": 3999],
+            ["n": 5, "label": "Sam · 5", "color": "pink", "x": 0.25, "y": 0.75, "ttl": 1234],
+            ["n": 9, "label": "sam · 9", "color": "pink", "x": 1e-8, "y": 0.5, "ttl": 0]
+        ]
+        var frames = PointerSnapshotFrames(revision: 12, pointers: pointers)
+        for (frame, expectedRows) in [(frames.empty, []), (frames.frame(excluding: 2), [rows[1], rows[2]]),
+                                      (frames.frame(excluding: 5), [rows[0], rows[2]]), (frames.frame(excluding: 9), [rows[0], rows[1]]),
+                                      (frames.frame(excluding: 10), rows)] {
+            XCTAssertEqual(frame[0], 0x81)
+            let headerLength = frame[1] == 126 ? 4 : 2
+            let payload = frame.dropFirst(headerLength)
+            let declaredLength = headerLength == 4 ? Int(frame[2]) << 8 | Int(frame[3]) : Int(frame[1])
+            XCTAssertEqual(payload.count, declaredLength)
+            let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: payload) as? NSDictionary)
+            XCTAssertEqual(decoded, ["t": "pointers", "r": 12, "items": expectedRows] as NSDictionary)
+        }
+    }
+
     func testParsesMaskedFramesAndKeepsPartialInput() throws {
         var buffer = masked(0x1, Array(#"{"t":"ping"}"#.utf8)) + masked(0x9, [7]) + masked(0x1, Array(String(repeating: "x", count: 300).utf8))
         let complete = buffer.count
