@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sysexits.h>
 #include <unistd.h>
 
 enum { HEADER_BYTES = 64, VIDEO = 1, AUDIO = 2, STREAMS = 3, SURFACE = 4, SURFACE_STATUS = 5 };
@@ -225,6 +226,7 @@ int main(int argc,char **argv) {
     av_dict_set(&options,"analyzeduration","2000000",0);av_dict_set(&options,"probesize","1000000",0);
     av_dict_set(&options,"fpsprobesize","0",0);av_dict_set(&options,"max_ts_probe","0",0);
     int result=avformat_open_input(&input,argv[1],NULL,&options);av_dict_free(&options);
+    const bool waiting_for_relay = result == AVERROR_HTTP_NOT_FOUND;
     Decoder video={.index=-1},audio={.index=-1};
     struct SwsContext *scale=NULL;SwrContext *resample=NULL;
     AVFrame *frame=av_frame_alloc(), *host=av_frame_alloc();AVPacket *packet=av_packet_alloc();
@@ -399,5 +401,6 @@ finish:
     if(result<0&&!stopping&&result!=AVERROR_EOF){char message[AV_ERROR_MAX_STRING_SIZE];av_strerror(result,message,sizeof(message));fprintf(stderr,"Local playback decoder: %s\n",message);}
     av_freep(&pixels);sws_freeContext(scale);swr_free(&resample);av_channel_layout_uninit(&audio_layout);av_frame_free(&frame);av_frame_free(&host);av_packet_free(&packet);
     avcodec_free_context(&video.codec);avcodec_free_context(&audio.codec);avformat_close_input(&input);avformat_network_deinit();
+    if (!stopping && waiting_for_relay) return EX_TEMPFAIL;
     return stopping||result==AVERROR_EOF?0:result<0?1:0;
 }

@@ -191,6 +191,10 @@ final class PreviewPlaybackTests: XCTestCase {
         #!/bin/sh
         for option in "$@"; do
           if [ "$option" = '--videotoolbox' ]; then
+            if [ ! -s '\(escapedPath)' ]; then
+              echo hardware >> '\(escapedPath)'
+              exit 75
+            fi
             echo hardware >> '\(escapedPath)'
             exit 1
           fi
@@ -215,12 +219,12 @@ final class PreviewPlaybackTests: XCTestCase {
         try player.start(url: url)
         let original = try XCTUnwrap(player.decoderGeneration)
         player.checkHealth(sourceAvailable: true)
-        let initial = try await waitForAttempts(2)
-        XCTAssertEqual(initial, ["hardware", "software"])
+        let initial = try await waitForAttempts(3)
+        XCTAssertEqual(initial, ["hardware", "hardware", "software"])
         XCTAssertNotEqual(player.decoderGeneration, original)
         try player.start(url: url)
-        let restarted = try await waitForAttempts(3)
-        XCTAssertEqual(restarted, ["hardware", "software", "software"])
+        let restarted = try await waitForAttempts(4)
+        XCTAssertEqual(restarted, ["hardware", "hardware", "software", "software"])
     }
 
     @MainActor func testNativePlaybackClockAndCadenceThroughActualPrivateRTSPRelay() async throws {

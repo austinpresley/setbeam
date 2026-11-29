@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Combine
+import Darwin
 import SetbeamCore
 import SetbeamPreviewIPC
 
@@ -158,12 +159,17 @@ import SetbeamPreviewIPC
         writeTelemetry(stats: stats, playing: playing)
         if sourceReady, (decoder?.isRunning != true || Date().timeIntervalSince(max(lastFrameAt, decoderStartedAt, stats.surfaceDemandAt)) > 8 || stats.error != nil),
            Date() >= nextRetry {
-            if let url, surfaceTransport != nil, !stats.surfaceDisabled {
-                surfaceFallbackURL = url
-                SessionLog.shared.record("native.playback.raw-preview-retry")
-            } else if let url, softwareFallbackURL != url {
-                softwareFallbackURL = url
-                SessionLog.shared.record("native.playback.software-retry")
+            // RTSP setup can race the first publication of the private path.
+            // That exit gives no evidence about the decoder or transport.
+            let waitingForRelay = decoder?.terminationStatus == (Int32(EX_TEMPFAIL) << 8)
+            if !waitingForRelay {
+                if let url, surfaceTransport != nil, !stats.surfaceDisabled {
+                    surfaceFallbackURL = url
+                    SessionLog.shared.record("native.playback.raw-preview-retry")
+                } else if let url, softwareFallbackURL != url {
+                    softwareFallbackURL = url
+                    SessionLog.shared.record("native.playback.software-retry")
+                }
             }
             retry()
         }
