@@ -92,13 +92,26 @@ enum ScreenFrameUpdate: Equatable {
     }
 }
 
+enum ScreenCaptureTimerSchedule: Equatable {
+    case burst, deadline(Double)
+}
+
 struct ScreenFrameCadence {
     static let adaptationEnabled = ProcessInfo.processInfo.environment["SETBEAM_FIXED_SCREEN_CADENCE"] != "1"
+    let frameInterval: Double
     private let updateBurst: Double
     private var recentChangeUntil = -Double.infinity
+    private(set) var nextAttempt = 0.0
     private var lastSubmission = -Double.infinity
 
-    init(frameRate: Int = 30) { updateBurst = max(0.25, 2.5 / Double(frameRate)) }
+    init(frameRate: Int = 30) {
+        frameInterval = 1 / Double(frameRate)
+        updateBurst = max(0.25, 2.5 * frameInterval)
+    }
+
+    static func adapts(fps: Int) -> Bool {
+        adaptationEnabled && fps > 2
+    }
 
     mutating func pictureChanged(at time: Double) {
         // A short run at the configured rate lets the raw H.264 parser release
@@ -106,10 +119,20 @@ struct ScreenFrameCadence {
         recentChangeUntil = time + updateBurst
     }
 
-    mutating func shouldSubmit(at time: Double, fixed: Bool) -> Bool {
-        guard fixed || time < recentChangeUntil || time - lastSubmission >= 0.5 else { return false }
-        lastSubmission = time
-        return true
+    private var stillDeadline: Double { max(nextAttempt, lastSubmission + 0.5) }
+
+    func shouldSubmit(at time: Double, fixed: Bool) -> Bool {
+        fixed || time < recentChangeUntil || time >= stillDeadline
+    }
+
+    func timerSchedule(at time: Double, hasPicture: Bool, fixed: Bool, displayCheck: Double?) -> ScreenCaptureTimerSchedule {
+        if hasPicture, fixed || time < recentChangeUntil { return .burst }
+        return .deadline(min(hasPicture ? stillDeadline : .infinity, displayCheck ?? .infinity))
+    }
+
+    mutating func attempted(at time: Double, submitted: Bool) {
+        nextAttempt = time + frameInterval
+        if submitted { lastSubmission = time }
     }
 }
 
@@ -161,8 +184,9 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
     private var writer: VideoPipeWriter?
     private var pixel: CVPixelBuffer?
     private var cadence = ScreenFrameCadence()
-    private var captureRate = 30
+    private var adaptiveCadence = false
     private var timer: DispatchSourceTimer?
+    private var timerSchedule: ScreenCaptureTimerSchedule?
     private var active = false
     private var cursorSource: PresenterCursorSource?
     private var cursorHighlightEnabled = false
@@ -210,7 +234,8 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
         let configuration = SCStreamConfiguration()
         configuration.showsCursor = true
         try await begin(filter: filter, configuration: configuration, width: width, height: height,
-                        fps: fps, cursorSource: .display(display.displayID, uuid: displayUUID, excluded: Set(excluded.map(\.processID))),
+                        fps: fps,
+                        cursorSource: .display(display.displayID, uuid: displayUUID, excluded: Set(excluded.map(\.processID))),
                         displayMode: mode)
     }
 
@@ -240,7 +265,8 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
         configuration.captureResolution = .best
         configuration.ignoreShadowsSingleWindow = true; configuration.ignoreGlobalClipSingleWindow = true
         try await begin(filter: filter, configuration: configuration, width: width, height: height,
-                        fps: frameRate.captureRate(for: MacWindow.nativeFrameRate), cursorSource: .window(identity))
+                        fps: frameRate.captureRate(for: MacWindow.nativeFrameRate),
+                        cursorSource: .window(identity))
     }
 
     func setPresenterCursorHighlight(_ enabled: Bool) {
@@ -250,6 +276,7 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
             clearCursorFrame()
             windowValidation = nil
             if !enabled { cursorCompositor = nil }
+            scheduleAdaptiveTimer()
         }
     }
 
@@ -280,7 +307,8 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
             // At two refreshes per second, a strict one-second limit made
             // VideoToolbox turn every refresh into a keyframe. The frame-count
             // limit still keeps moving pictures at the usual interval.
-            let keyframeDuration = ScreenFrameCadence.adaptationEnabled && fps > 2 ? 1.65 : 1
+            adaptiveCadence = ScreenFrameCadence.adapts(fps: fps)
+            let keyframeDuration = adaptiveCadence ? 1.65 : 1
             encoder = try ScreenEncoder(width: width, height: height, fps: fps, queue: queue,
                                         keyframeDuration: keyframeDuration, onFailure: { [weak self] error in
                 self?.fail(error.localizedDescription)
@@ -292,13 +320,14 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
             stream = capture
             self.cursorSource = cursorSource
             self.displayMode = displayMode
-            self.captureRate = fps
             cadence = ScreenFrameCadence(frameRate: fps)
             active = true
             let clock = DispatchSource.makeTimerSource(queue: queue)
-            clock.schedule(deadline: .now(), repeating: 1.0 / Double(fps))
             clock.setEventHandler { [weak self] in self?.encodeLatestFrame() }
-            timer = clock; clock.resume()
+            timer = clock
+            if adaptiveCadence { scheduleAdaptiveTimer() }
+            else { clock.schedule(deadline: .now(), repeating: 1.0 / Double(fps)) }
+            clock.resume()
             let task = Task.detached { try await capture.startCapture() }
             startup = task
             return task
@@ -327,10 +356,13 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
             return
         case .replace:
             guard let image, let frame else { return }
-            let changed = usesFixedCadence || (pixel.map { !ScreenPixels.equal($0, image) } ?? true)
+            let changed = adaptiveCadence && (cursorHighlightEnabled || (pixel.map { !ScreenPixels.equal($0, image) } ?? true))
             clearCursorFrame()
             pixel = image
-            if changed { cadence.pictureChanged(at: ProcessInfo.processInfo.systemUptime) }
+            if changed {
+                cadence.pictureChanged(at: ProcessInfo.processInfo.systemUptime)
+                scheduleAdaptiveTimer()
+            }
             if cursorHighlightEnabled { cursorFrame = cursorSource?.sample(frame, image: image) }
         case .clear:
             if pixel != nil {
@@ -339,16 +371,33 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
                 windowValidation = nil
                 // A regained picture starts with a keyframe. Discard old completions.
                 encoder?.resetAfterPictureLoss()
+                scheduleAdaptiveTimer()
             }
         case .stop:
             fail("The selected screen capture stopped. Setbeam will reconnect.")
         }
     }
 
-    private var usesFixedCadence: Bool { !ScreenFrameCadence.adaptationEnabled || cursorHighlightEnabled || captureRate <= 2 }
+    private func scheduleAdaptiveTimer() {
+        guard adaptiveCadence, let timer else { return }
+        // The display can disconnect while ScreenCaptureKit sends no frames.
+        let now = ProcessInfo.processInfo.systemUptime
+        let schedule = cadence.timerSchedule(at: now, hasPicture: pixel != nil, fixed: cursorHighlightEnabled,
+                                             displayCheck: displayMode == nil ? nil : nextDisplayCheck)
+        guard schedule != timerSchedule else { return }
+        timerSchedule = schedule
+        switch schedule {
+        case .burst:
+            timer.schedule(deadline: .now() + max(0, cadence.nextAttempt - now), repeating: cadence.frameInterval)
+        case .deadline(let time):
+            timer.schedule(deadline: time.isFinite ? .now() + max(0, time - now) : .distantFuture)
+        }
+    }
 
     private func encodeLatestFrame() {
         guard active else { return }
+        if case .deadline = timerSchedule { timerSchedule = nil }
+        defer { scheduleAdaptiveTimer() }
         let now = ProcessInfo.processInfo.systemUptime
         if let displayMode, case .display(let id, let uuid, _)? = cursorSource {
             if now >= nextDisplayCheck {
@@ -359,10 +408,12 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
                 }
             }
         }
-        guard writer?.acceptsRawFrames == true else { windowValidation = nil; return }
         guard let pixel else { return }
         // The presenter ring depends on fresh hit testing even when ScreenCaptureKit is idle.
-        guard cadence.shouldSubmit(at: now, fixed: usesFixedCadence) else { return }
+        guard !adaptiveCadence || cadence.shouldSubmit(at: now, fixed: cursorHighlightEnabled) else { return }
+        let accepts = writer?.acceptsRawFrames == true
+        if adaptiveCadence { cadence.attempted(at: now, submitted: accepts) }
+        guard accepts else { windowValidation = nil; return }
         encoderTick &+= 1
         guard let cursorFrame, let cursorSource else { encoder?.encode(pixel, uptime: now); return }
         switch cursorSource {
@@ -422,7 +473,7 @@ public final class MacScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate,
     }
 
     private func clearOutput() {
-        active = false; timer?.cancel(); timer = nil; pixel = nil
+        active = false; timer?.cancel(); timer = nil; timerSchedule = nil; pixel = nil
         clearCursorFrame(); cursorSource = nil; cursorCompositor = nil
         windowValidation = nil
         writer?.close(); writer = nil; encoder?.invalidate(); encoder = nil

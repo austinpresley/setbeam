@@ -17,19 +17,60 @@ final class MacScreenTests: XCTestCase {
     func testStaticCadenceKeepsSendingAndReturnsToFullRateOnChange() {
         var cadence = ScreenFrameCadence(frameRate: 30)
         cadence.pictureChanged(at: 0)
-        XCTAssertTrue(cadence.shouldSubmit(at: 0, fixed: false))
-        XCTAssertTrue(cadence.shouldSubmit(at: 0.2, fixed: false))
-        XCTAssertFalse(cadence.shouldSubmit(at: 0.4, fixed: false))
-        XCTAssertTrue(cadence.shouldSubmit(at: 0.71, fixed: false))
-        cadence.pictureChanged(at: 0.75)
-        XCTAssertTrue(cadence.shouldSubmit(at: 0.76, fixed: false))
-        XCTAssertTrue(cadence.shouldSubmit(at: 0.80, fixed: false))
-        XCTAssertTrue(cadence.shouldSubmit(at: 1.1, fixed: true))
+        for frame in 0..<8 {
+            let time = Double(frame) / 30
+            XCTAssertTrue(cadence.shouldSubmit(at: time, fixed: false))
+            cadence.attempted(at: time, submitted: true)
+        }
+        let still = 7.0 / 30 + 0.5
+        XCTAssertEqual(cadence.timerSchedule(at: 0.3, hasPicture: true, fixed: false, displayCheck: nil), .deadline(still))
+        XCTAssertFalse(cadence.shouldSubmit(at: 0.3, fixed: false))
+        XCTAssertTrue(cadence.shouldSubmit(at: still, fixed: false))
+        cadence.attempted(at: still, submitted: true)
+        XCTAssertEqual(cadence.timerSchedule(at: still, hasPicture: true, fixed: false, displayCheck: nil), .deadline(still + 0.5))
+        XCTAssertEqual(cadence.timerSchedule(at: still, hasPicture: true, fixed: true, displayCheck: nil), .burst)
+
+        // A change before a pending still refresh can be sent immediately,
+        // followed by another access unit one frame later for the Annex B parser.
+        let changed = still + 0.3
+        cadence.pictureChanged(at: changed)
+        XCTAssertEqual(cadence.timerSchedule(at: changed, hasPicture: true, fixed: false, displayCheck: nil), .burst)
+        XCTAssertLessThanOrEqual(cadence.nextAttempt, changed)
+        XCTAssertTrue(cadence.shouldSubmit(at: changed, fixed: false))
+        XCTAssertTrue(cadence.shouldSubmit(at: changed + 1.0 / 30, fixed: false))
 
         var slow = ScreenFrameCadence(frameRate: 5)
         slow.pictureChanged(at: 0.01)
-        XCTAssertTrue(slow.shouldSubmit(at: 0.20, fixed: false))
-        XCTAssertTrue(slow.shouldSubmit(at: 0.40, fixed: false))
+        XCTAssertTrue(slow.shouldSubmit(at: 0.21, fixed: false))
+        XCTAssertTrue(slow.shouldSubmit(at: 0.41, fixed: false))
+    }
+
+    func testBlockedStillRefreshRetriesAtCaptureRate() {
+        var cadence = ScreenFrameCadence(frameRate: 30)
+        cadence.attempted(at: 1, submitted: true)
+        XCTAssertEqual(cadence.timerSchedule(at: 1, hasPicture: true, fixed: false, displayCheck: nil), .deadline(1.5))
+        cadence.attempted(at: 1.5, submitted: false)
+        let next = 1.5 + 1.0 / 30
+        XCTAssertEqual(cadence.timerSchedule(at: 1.5, hasPicture: true, fixed: false, displayCheck: nil), .deadline(next))
+        XCTAssertTrue(cadence.shouldSubmit(at: next, fixed: false))
+        cadence.attempted(at: next, submitted: true)
+        XCTAssertEqual(cadence.timerSchedule(at: next, hasPicture: true, fixed: false, displayCheck: nil), .deadline(next + 0.5))
+    }
+
+    func testDisplayModeChecksKeepTheirDeadlineWithoutPictures() {
+        var cadence = ScreenFrameCadence()
+        cadence.pictureChanged(at: 1)
+        XCTAssertEqual(cadence.timerSchedule(at: 1, hasPicture: false, fixed: true, displayCheck: 1.5), .deadline(1.5))
+        XCTAssertEqual(cadence.timerSchedule(at: 1, hasPicture: false, fixed: false, displayCheck: nil), .deadline(.infinity))
+        cadence.attempted(at: 2, submitted: true)
+        XCTAssertEqual(cadence.timerSchedule(at: 2, hasPicture: true, fixed: false, displayCheck: 2.2), .deadline(2.2))
+    }
+
+    func testCapturePresetsRetainAdaptiveCadenceAboveTwoFPS() {
+        for rate in VideoFrameRate.allCases {
+            let fps = rate.captureRate(for: 30)
+            XCTAssertEqual(ScreenFrameCadence.adapts(fps: fps), ScreenFrameCadence.adaptationEnabled && fps > 2)
+        }
     }
 
     func testExactDuplicateCheckIgnoresPaddingAndDetectsChromaChanges() throws {
