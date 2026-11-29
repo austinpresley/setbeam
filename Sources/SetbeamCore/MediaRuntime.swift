@@ -873,6 +873,20 @@ public actor MediaRuntime {
         for entry in serverWarnings.due() { log.record("server.warning", ["message": entry.message, "repeats": entry.repeats]) }
         _ = await refreshSnapshot(problem: problem)
     }
+
+    private func sourceCanRestart() async -> Bool {
+        // MediaMTX keeps pulling a configured RTSP source, and accepts incoming
+        // senders independently of the FFmpeg publisher that normalizes /local.
+        // Wait for that upstream path when a normalizer has already exited.
+        guard !sourceNeedsConfiguration, sourcePublisher?.isRunning != true else { return true }
+        switch source {
+        case .network, .incoming:
+            return (try? await mediaPath("source", timeout: 0.1))?["available"] as? Bool == true
+        default:
+            return true
+        }
+    }
+
     private func reconcile() async -> String? {
         var problem: String? = pyroHPlayback?.problem ?? pyroHProblem
         let serverUnhealthy = mediaServer?.isRunning != true || controllerFailures >= 3
@@ -894,7 +908,9 @@ public actor MediaRuntime {
             sourcePublisher?.stop(); sourcePublisher = nil
         }
         let screenError = screenCapture?.lastError
-        if !replacingSource, mediaServer?.isRunning == true, (sourcePublisher?.isRunning != true || sourceStalled || receiverFailed || screenError != nil), Date() >= nextSourceRetry {
+        if !replacingSource, mediaServer?.isRunning == true,
+           (sourcePublisher?.isRunning != true || sourceStalled || receiverFailed || screenError != nil),
+           Date() >= nextSourceRetry, await sourceCanRestart() {
             problem = problem ?? (isAccsoonSource ? accsoonReceiver.lastError : screenError) ?? sourcePublisher?.recentError
             sourceFailures += 1; nextSourceRetry = Date().addingTimeInterval(min(10, pow(1.6, Double(sourceFailures))))
             let reason = sourcePublisher == nil ? "not running" : sourcePublisher?.isRunning != true ? "exited" : receiverFailed ? "receiver failed" : screenError != nil ? "screen capture failed" : "stalled"

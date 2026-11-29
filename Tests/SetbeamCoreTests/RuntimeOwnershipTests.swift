@@ -74,6 +74,41 @@ final class RuntimeOwnershipTests: XCTestCase {
         } catch { await runtime.shutdown(); throw error }
     }
 
+    func testOfflineIncomingSourceWaitsForTheSenderWithoutRelaunchingFFmpeg() async throws {
+        let paths = try runtimePaths()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let log = SessionLog()
+        log.configure(directory: directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let runtime = MediaRuntime(paths: paths, log: log)
+        let key = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let port = try NetworkAddress.freeTCPPort()
+        do {
+            let initial = try await runtime.prepare(source: .incoming(port: port, key: key), viewerAddress: "127.0.0.1")
+            XCTAssertFalse(initial.sourceAvailable)
+            // Leave the source absent across several watchdog ticks and the initial retry delay.
+            try await Task.sleep(for: .seconds(5))
+            let events = try String(contentsOf: XCTUnwrap(log.currentFile), encoding: .utf8)
+            XCTAssertFalse(events.contains("\"source.restart\""))
+
+            let sender = try ManagedChild(name: "Late incoming fixture", executable: paths.tools.appendingPathComponent("ffmpeg"),
+                arguments: ["-nostdin", "-hide_banner", "-loglevel", "error", "-re", "-stream_loop", "-1",
+                            "-i", paths.fixtures.appendingPathComponent("Demo.mp4").path, "-c", "copy", "-f", "flv",
+                            "rtmp://127.0.0.1:\(port)/source?user=sender&pass=\(key)"], directory: directory)
+            defer { sender.stop(timeout: 0) }
+            let deadline = ContinuousClock.now + .seconds(12)
+            var ready = await runtime.snapshot()
+            while !ready.sourceAvailable && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+                ready = await runtime.snapshot()
+            }
+            XCTAssertTrue(ready.sourceAvailable)
+            XCTAssertTrue(ready.sourceHasAudio)
+            XCTAssertEqual(ready.guestToken, initial.guestToken)
+            await runtime.shutdown()
+        } catch { await runtime.shutdown(); throw error }
+    }
+
     func testHoldAndResumeCutPausedPublishersWithoutWaitingForTheirGracePeriod() async throws {
         let runtime = try runtime()
         do {
