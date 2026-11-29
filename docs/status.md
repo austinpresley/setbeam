@@ -1,5 +1,135 @@
 # Setbeam status
 
+## Screen copies, audio scheduling, and viewer load, 2026-11-29
+
+This round starts at `e49842b`. ScreenEncoder writes Annex B prefixes in one
+owned output and uses CoreMedia's copy API if the sample crosses block
+boundaries. The empty screen writer reuses that access unit's storage.
+In six paired converter runs over 80 synthetic 5 MiB keyframes drawn from
+separate buffers, median CPU time fell from 44.14 to 14.48 ms. In the
+generated 4K H.264 fixture, 8,000 ordinary conversions fell from 34.37 to
+16.34 ms, and the encoded output matched byte for byte. The tracked test
+covers a split length prefix and rejects a truncated unit. These timings
+isolate conversion from capture, encode, and presentation.
+
+Unmuted native playback posts audio work when PCM is due, the audio epoch
+changed, or a periodic renderer status check is due. Three paired silent
+PCM runs each scheduled the same 192,000 samples during the measured four
+seconds. Audio queue dispatches fell from 500 to 200 in that window and from
+101 to four during an 800 ms input gap. The video preview and renderer
+continued advancing. These counts measure scheduled work.
+
+The packaged 4K sample passed local mute and unmute with the main and
+floating previews in light and dark. Its first mixed fixture hit an RTSP
+muxer timestamp error. The successful repeat used a 30-second generated
+video and a continuous silent AAC track. The packaged ScreenCaptureKit
+pressure probe also passed brief stalls, persistent recovery under Hold,
+and shutdown. A separate padded-NV12 row-copy trial matched the bridge's
+output hashes at both sizes and used slightly more helper CPU, so the
+bridge retains its existing conversion.
+
+Pointer fan-out now encodes each visible row once per flush. A channel
+can skip a duplicate empty snapshot for the same revision. Clears after a
+queued nonempty snapshot, nonempty refreshes, and control pongs still
+go out. In three A/B runs per build with 16 loopback WebSockets, median
+server-side preparation fell from 588.4 to 140.7 µs during motion and from
+89.8 to 7.3 µs while idle. After the initial snapshots, the measured idle
+runs sent zero pointer data frames, down from 3,632 across the baseline runs.
+
+Chat compares a mutation revision scoped to the share and viewer pass
+after admission. The browser uses that version for render decisions on
+versioned responses and compares content on legacy arrays. Seven paired
+loopback runs with 100 messages and eight reactions per message cut median
+validator time from 55.67 to 0.21 µs and HTTP response time from 304.21 to
+238.75 µs. Unchanged results still carried a four-byte body. Shorter
+batches resolved ephemeral-port exhaustion in the first benchmark.
+
+The Accsoon HEVC packetizer scans Annex B start codes in the existing
+byte buffer. Across nine paired optimized runs of 450 generated access
+units, median CPU fell from 69.19 to 18.13 ms at 21.28 Mbps and from
+375.89 to 96.29 ms at 116 Mbps. All 44,188 normalized RTP packets matched.
+An offline RTMS assembly and packetization replay also matched all 3,801
+RTP packets and all 88 decoded frame hashes. Physical transmitter tests
+remain separate.
+
+The RTSP discovery trials retained the current settings. Faster isolated
+joins changed mux timestamps, dropped sparse publisher startup, or switched
+native decode to software. The silent reader trial reduced negotiated
+tracks from two to one and showed no clear first-picture gain. A separate
+sender-report check found a thumbnail PTS difference with video-only
+negotiation, so that option stays in the lab.
+
+Adaptive screen capture schedules the next still refresh or display
+check. Changes arm the configured-rate burst that releases Annex B
+pictures. With three paired generated-window runs, still callbacks fell
+from 150 to 10 in five seconds. Median repaint-to-decode fell from 87.4 to
+77.5 ms. The longest measured delay was about 115 ms in both arms. Median
+first burst gap rose from 33.3 to 42.2 ms and later gaps stayed at 33.3 ms.
+The integrated version preserves adaptive cadence for explicit rate caps
+above 2 fps. Presenter cursor highlighting still requests the configured
+rate. The no-picture display deadline has its own scheduler test. The final
+packaged window's private relay ran at 1.97 fps still and 29.97 fps moving.
+An explicit 5 fps cap ran at 1.97 fps still and 5.01 fps moving. The first
+cadence probe missed timing fields in CSV output. It passed when reading
+the packet JSON.
+
+Android TV wakes the controller on the first accepted EGL swap after
+admission, a surface reset, or a stale gap. The deterministic timing
+fixture measured 1, 125, or 249 ms waiting for polling. The wakeup could
+publish Live and playing evidence in the same simulated turn. The closed
+diagnostics panel went from ten timer callbacks to zero over ten simulated
+seconds. The integrated receiver passed 109 JVM tests, 122 Python harness
+tests, lint, debug APK assembly, and APK signature verification. The isolated
+emulator passed admission, diagnostics, Hold and Resume, Stop, and removal
+across restart. The emulator repeat used a private-port test listener and
+accessibility after an OCR timeout. A diagnostic run opened the default
+MediaMTX MoQ ports briefly before cleanup. Later fixture runs disabled MoQ.
+Physical TV latency and power remain unmeasured.
+
+The private viewer-requested keyframe experiment remains opt-in in local
+commit `97f3fca`. Twelve matched Chrome joins reduced median first picture
+from 1,330 to 1,039 ms. Video RTP rose 32% during repeated joins. The
+established viewer reported zero drops in four runs. Constrained links and
+physical viewers still need qualification.
+
+The guarded external RTSP VideoToolbox experiment remains opt-in in local
+commit `160df7e`. The live BT.709 controls cut audience publisher CPU by
+86% for 4K30 H.264 and 80% for 1080p24 HEVC. Full-range, missing tags,
+non-square pixels, and Main 10 fell back. A separate HEVC fixture hit
+non-monotonic DTS. Physical devices and browser recovery after format
+changes remain unverified.
+
+The built-in hardware audience publisher waits for video from the current
+private publisher. A failure switches to software while that same input
+is healthy. In three paired ScreenCaptureKit trials, median first guest
+RTSP picture after a live private publisher exit fell from 4.89 to 2.71
+seconds. Early Resume took 2.36 and 2.40 seconds, respectively, and the
+updated arm kept VideoToolbox. The baseline had already switched to
+software before the live exit. The regression exercises startup waiting,
+outage recovery, Stop during a deferred start, and genuine hardware
+failure. The isolated test run used the stock port 80 fixture, released it,
+and passed an additional ephemeral-port repeat. The final packaged window
+probe kept hardware decode and the same link through a live private
+publisher exit, resumed video after Hold, and preserved private monitoring
+after Stop.
+
+An intermediate Mac checkout run stopped during the format probe when
+MediaMTX reported a wildcard TCP bind conflict. The sequential run against
+the combined package at `4f6b093` used `MTX_MOQ=no` and passed 407 XCTest
+cases with two opt-in skips, 39 Python tests, 90 Node checks, the preview
+bridge integration, and the first nine media probes. The last probe logged
+two H.264 decoder errors when the monitor joined the 1,750 KiB keyframe
+fixture. Two isolated repeats with the same packaged helpers decoded 531
+and 522 frames in seven seconds without errors. The Chromium chat audit
+and the extracted Mac developer ZIP's signature, bundled helper, and
+linkage audits passed separately.
+
+The Mac developer ZIP and TV debug APK were privately delivered and
+verified under Austin Deliveries / Setbeam / Performance Round. The
+keyframe and external decoder experiments are separate from these builds.
+
+Local measurements are under `build/logs/performance-round-2026-11-29/`.
+
 ## Screen publisher backpressure, 2026-11-29
 
 Setbeam pauses new raw screen encodes after 67 ms of continuous pipe
