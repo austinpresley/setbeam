@@ -62,6 +62,8 @@ public final class AccessStore {
         public long updatedAt;
         /** A pass was stored but cannot be read back on this device, or could not be sealed. */
         public boolean passUnreadable;
+        /** Value written by a successful commit of this record's sealed pending pass. */
+        private String durablePendingValue;
     }
 
     private final KeyValue values;
@@ -103,6 +105,7 @@ public final class AccessStore {
      * the refusal stands).
      */
     public synchronized boolean save(String key, Record record, long now) {
+        record.durablePendingValue = null;
         String existing = values.get(PREFIX + key);
         if (existing != null && load(key).admission.refused()) return true;
         String sealed = "";
@@ -114,8 +117,18 @@ public final class AccessStore {
         }
         if (existing == null && !makeRoom(key)) return false;
         record.updatedAt = now;
-        return values.put(PREFIX + key, "v2|" + record.admission.name() + "|" + record.number + "|" + record.asks + "|"
-                + record.lastAskAt + "|" + now + "|" + sealed + "|" + (record.requestID == null ? "" : record.requestID));
+        String value = "v2|" + record.admission.name() + "|" + record.number + "|" + record.asks + "|"
+                + record.lastAskAt + "|" + now + "|" + sealed + "|" + (record.requestID == null ? "" : record.requestID);
+        boolean saved = values.put(PREFIX + key, value);
+        if (saved && record.admission == Admission.PENDING && record.pass != null && !UNSEALED.equals(sealed)) {
+            record.durablePendingValue = value;
+        }
+        return saved;
+    }
+
+    /** Checks an unchanged pending record without opening its pass. Loaded records commit once. */
+    synchronized boolean hasDurablePending(String key, Record record) {
+        return record.durablePendingValue != null && record.durablePendingValue.equals(values.get(PREFIX + key));
     }
 
     /** Saves and reads back the fields that guard against repeated requests. */

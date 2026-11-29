@@ -19,7 +19,6 @@ import java.util.concurrent.Executor;
  * <p>Confined to the controller's loop thread, like the controller.
  */
 public final class SessionExtras {
-    public static final long TICK_MS = 250;
     public static final long CHAT_VISIBLE_POLL_MS = 5000;
     public static final long CHAT_RETRY_MS = 5000;
     public static final long POINTERS_OFF_RETRY_MS = 30_000;
@@ -57,7 +56,6 @@ public final class SessionExtras {
     private String name;
     private int epoch;
     private Gateway.Scope scope = new Gateway.Scope();
-    private boolean tickScheduled;
 
     // Chat.
     private List<ChatLine> chat = Collections.emptyList();
@@ -82,11 +80,15 @@ public final class SessionExtras {
 
     /**
      * The admitted session to follow, or null. Called on every controller update; a call with the
-     * same session changes nothing.
+     * same session also checks chat, presence retries, and pointer expiry on the controller's tick.
      */
     public void bind(AskPath next, String nextPass, String nextName) {
         if (next == null || nextPass == null) { if (path != null) { unbind(); publish(Collections.emptyList()); } return; }
-        if (path != null && path.key.equals(next.key) && path.route.toString().equals(next.route.toString()) && nextPass.equals(pass)) { reconcile(); return; }
+        if (path != null && path.key.equals(next.key) && path.route.toString().equals(next.route.toString()) && nextPass.equals(pass)) {
+            reconcile();
+            expirePointers();
+            return;
+        }
         unbind();
         path = next; pass = nextPass; name = nextName;
         long now = loop.now();
@@ -94,7 +96,6 @@ public final class SessionExtras {
         chatStatus = "loading"; pointerStatus = pointersWanted ? "connecting" : "off";
         reconcile();
         publish(Collections.emptyList());
-        scheduleTick();
     }
 
     /** The newest chat message id from a heartbeat for the bound pass. */
@@ -131,22 +132,21 @@ public final class SessionExtras {
         publish(Collections.emptyList());
     }
 
-    public void tick() {
-        tickScheduled = false;
-        if (path == null) return;
-        long now = loop.now();
-        boolean expired = false;
-        if (!pointers.isEmpty()) {
-            List<Pointer> live = new ArrayList<>();
-            for (Pointer pointer : pointers) if (pointer.expiresAt > now) live.add(pointer);
-            if (live.size() != pointers.size()) { pointers = Collections.unmodifiableList(live); expired = true; }
-        }
-        reconcile();
-        if (expired) publish(Collections.emptyList());
-        scheduleTick();
-    }
-
     // ---- Internals ----
+
+    private void expirePointers() {
+        if (pointers.isEmpty()) return;
+        long now = loop.now();
+        for (Pointer pointer : pointers) {
+            if (pointer.expiresAt <= now) {
+                List<Pointer> live = new ArrayList<>(pointers);
+                live.removeIf(item -> item.expiresAt <= now);
+                pointers = Collections.unmodifiableList(live);
+                publish(Collections.emptyList());
+                return;
+            }
+        }
+    }
 
     private void reconcile() {
         if (path == null) return;
@@ -284,11 +284,5 @@ public final class SessionExtras {
 
     private void publish(List<ChatLine> arrived) {
         listener.onExtras(new Snapshot(path != null, chat, arrived, pointers, chatStatus, pointerStatus));
-    }
-
-    private void scheduleTick() {
-        if (tickScheduled || path == null) return;
-        tickScheduled = true;
-        loop.postDelayed(this::tick, TICK_MS);
     }
 }

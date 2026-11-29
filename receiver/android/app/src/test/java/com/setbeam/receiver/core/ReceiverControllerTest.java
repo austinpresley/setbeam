@@ -29,10 +29,12 @@ public class ReceiverControllerTest {
         volatile long now = 1000, wall = 1_800_000_000_000L;
         long seq;
         long posted;
+        long quarterSecondPosts;
         final PriorityQueue<long[]> order = new PriorityQueue<>((a, b) -> a[0] != b[0] ? Long.compare(a[0], b[0]) : Long.compare(a[1], b[1]));
         final Map<Long, Runnable> tasks = new HashMap<>();
         @Override public void post(Runnable task) { postDelayed(task, 0); }
         @Override public synchronized void postDelayed(Runnable task, long delayMs) {
+            if (delayMs == 250) quarterSecondPosts++;
             long id = seq++; order.add(new long[]{now + delayMs, id}); tasks.put(id, task); posted++; notifyAll();
         }
         @Override public long now() { return now; }

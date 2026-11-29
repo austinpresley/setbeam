@@ -347,11 +347,17 @@ public final class ReceiverController {
                 if (result.admission.refused()) { refuse(result.admission); break; }
                 if (!ask && sentPass != null && !sentPass.equals(result.pass)) { lapsed(); break; }
                 askingAgain = false;
+                boolean unchangedPending = !ask && result.admission == AccessStore.Admission.PENDING
+                        && record.admission == AccessStore.Admission.PENDING && result.number == record.number
+                        && Objects.equals(result.pass, record.pass) && record.requestID == null && !record.passUnreadable;
                 record.requestID = null;
                 pass = result.pass; number = result.number; admission = result.admission;
                 lastAdmissionReply = ++nextAdmissionRequest;
                 record.pass = pass; record.number = number; record.admission = admission; record.passUnreadable = false;
-                if (!store.save(path.key, record, loop.wallNow())) { storageProblem = true; reason = "This receiver could not save its request state"; }
+                if ((!unchangedPending || !store.hasDurablePending(path.key, record)) && !store.save(path.key, record, loop.wallNow())) {
+                    storageProblem = true;
+                    reason = "This receiver could not save its request state";
+                }
                 if (admission == AccessStore.Admission.PENDING) { playback = null; stopPlayer(); }
                 else if (admission == AccessStore.Admission.ADMITTED) store.saveAdmittedRoute(host, path);
                 nextJoinAt = now + (admission == AccessStore.Admission.PENDING ? PENDING_POLL_MS : HEARTBEAT_MS);
