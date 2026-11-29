@@ -1,5 +1,45 @@
 # Setbeam status
 
+## Screen publisher backpressure, 2026-11-29
+
+Setbeam pauses new raw screen encodes after 67 ms of continuous pipe
+pressure. It retains the latest capture and drains queued encoded bytes in
+order within the 8 MiB limit. A full drain resumes submissions. After one
+second, a final nonblocking drain hands a still-blocked writer to the
+existing source recovery, including when capture ticks have stopped.
+
+In generated 4K30 runs, median time from reader resume to the first fresh
+picture fell from 228.5 to 83.5 ms after a 400 ms pause. All three 800 ms
+pauses kept the original encoder and publisher. The previous runs all
+closed on overflow. The healthy controls skipped zero frames and every
+submitted picture decoded in order. A persistent stall invoked recovery
+once after about 1,006 ms of pressure. These are generated fixture results.
+
+A real ScreenCaptureKit window probe using the packaged helpers kept all
+media processes and the same viewing link through 400 and 800 ms pauses.
+A longer pause retired the private publisher and recovered the same window
+while the holding publisher stayed active. After a fresh private frame,
+Resume decoded video on the same link and Stop kept private video advancing.
+Shutdown reaped the owned helpers. An earlier probe resumed as soon as it
+saw the replacement PID and got a transient RTSP 404 before recovery. The
+repeat waited for the replacement to deliver a fresh frame.
+
+The first checkout run exited with SIGPIPE during the short-address
+listener tests. The test client now suppresses that signal on its own
+socket, like the existing fragmented-request client. The repeat passed
+398 XCTest cases with two opt-in skips, 39 Python tests, 90 Node checks,
+and all ten media probes. The large-keyframe probe decoded 550 frames in
+seven seconds with zero decoder errors. The window lifecycle probe passed
+occlusion, resize, minimize and restore, and source identity checks. The
+extracted developer ZIP passed signature and dependency audits. Real
+display-mode changes and physical receivers remain outside this pass.
+
+Private delivery `20261129T195533Z--be9987e28df3` is verified.
+[Screen recovery developer build](https://drive.google.com/drive/folders/1SPVkr3Pmr4f_Zj3gRC-J-jGOar9EDg0B)
+
+Local package and probe logs are under
+`build/logs/screen-backpressure-2026-11-29/`.
+
 ## Native preview work and screen-sharing references, 2026-11-29
 
 This pass starts at `f1b3597`. The source review records what Mira, RustDesk,

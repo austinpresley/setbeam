@@ -71,6 +71,10 @@ recovered in the same encoder and FFmpeg processes. A deliberately blocked
 writer with capture ticks stopped failed once after about 1,010 ms. These
 tests used generated input and owned private pipes.
 
+The sustained-pressure gate is now implemented in `aff8354`. The integrated
+ScreenCaptureKit probe verified short pauses and private publisher recovery
+under Hold using a generated window. [Integrated verification](../status.md#screen-publisher-backpressure-2026-11-29)
+
 ### Timestamped screen output
 
 A 1 fps picture-loss reset kept the Matroska timeline and recovered for
