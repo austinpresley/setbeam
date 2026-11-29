@@ -1,5 +1,65 @@
 # Setbeam status
 
+## Native preview work and screen-sharing references, 2026-11-29
+
+This pass starts at `f1b3597`. The source review records what Mira, RustDesk,
+iShareScreen, OpenScreens, and DeskPad do with capture, buffers, or late
+viewers. It links to the pinned production paths and the Setbeam experiments.
+[Screen-sharing references](research/screen-sharing-performance-references-2026-11-29.md)
+
+- The native decoder still uses its owned pipe. Setbeam reads up to 64 KiB
+  from it per ready callback. In a generated 4K30 decode of 480 video and
+  801 audio records, reader callbacks fell from about 365,580 to 91,969.
+  Reader CPU fell from 0.77 to 0.35 seconds. Both arms delivered the same
+  record counts, byte count, and final video timestamp. A separate run through
+  the production reader matched the full 5.98 GB output by SHA-256. The
+  regression test requires a four-byte read before EOF and checks byte order.
+- The muted preview sleeps until video arrives or a picture is due. Three
+  paired 2 fps trials cut the median active schedule from 354 to 11 callbacks
+  and the two-second gap from 251 callbacks to zero. All eight pictures reached
+  the preview, including after a timestamp reset and mute changes. A newly
+  exposed timestamp jump now prompts an immediate clock check. Unmuted sound
+  continues to use the existing repeating scheduler and shared clock.
+- Before adding copy coalescing, three paired packaged runs used a generated
+  4K30 sample and eight-second windows. Median app CPU fell from 15.75% to 9.36%
+  of one core, with approximately 30 pictures published per second in both arms.
+  Total helper CPU varied across runs. A separate playback run with a silent
+  audio track verified that PCM starts again after two mute toggles while the
+  picture keeps advancing. Stop preserved the monitor and Quit reaped its
+  helpers.
+- Under a 400 ms main-queue stall, the preview keeps one due raw frame and
+  copies it when the main queue can accept it. Three paired 4K30 repeats
+  with the integrated scheduler cut copies through recovery from 12 to 2 and
+  copy CPU from 6.63 to 1.02 ms. The newest due picture was published on the
+  main queue about 0.62 ms after release. Normal delivery, timestamp resets,
+  source silence after the stall, and Stop passed.
+
+The first silent 4K fixture attempt used a `pcm_u8` decoder absent from the
+bundle. The successful generated fixture reused the bundled Hold audio track.
+In the separate sparse check, the first 4K sample hit a publisher timestamp
+error. The 1080p video-only repeat advanced at 1 fps and continued after Stop.
+The first full suite stopped at `The video service could not start.` in
+`testFailedApprovalEndsSharingBeforeUnsafeMediaCanRecover`. That case passed
+in isolation. The second suite stopped at `Address already in use` in the
+presence replacement fixture. It now lets the listener bind an OS-selected
+port in one step.
+
+The final `scripts/check.sh` passed against the packaged helpers. It covered
+397 XCTest cases with two opt-in skips, 39 Python tests, 90 Node checks, and
+ten media probes. The large-keyframe probe decoded 548 frames in seven
+seconds with zero decoder errors. The exact developer app passed generated
+4K30 main and floating preview checks in light and dark, repeated PCM mute
+and unmute, 1 fps playback, Stop with continuing private video, and Force
+Quit cleanup. The extracted developer ZIP passed signature and dependency
+checks. Physical display changes, cameras, transmitters, and viewers remain
+outside this pass.
+
+Private delivery `20261129T193705Z--d52fddd5bbdc` is verified.
+[Native preview developer build](https://drive.google.com/drive/folders/1u3oYfn2cGNYoQRP_HMoBU1QcE_S779cQ)
+
+Measurements, probes, and copy-only test app bundles are under
+`build/logs/cross-project-performance-2026-11-29/`.
+
 ## Publisher readiness, viewer recovery and camera ingest, 2026-11-29
 
 This performance pass starts at `aac12c8`. GPT-6.2 Sol agents at xhigh
