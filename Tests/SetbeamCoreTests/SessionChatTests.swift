@@ -49,7 +49,9 @@ final class SessionChatTests: XCTestCase {
         for reaction in [ChatReaction.heart, .thumbsUp, .laugh, .sad] {
             try chat.react(id: 1, author: 1, reaction: reaction, now: start)
         }
+        let revision = chat.historyRevision
         XCTAssertThrowsError(try chat.react(id: 1, author: 1, reaction: .emphasis, now: start))
+        XCTAssertEqual(chat.historyRevision, revision)
         XCTAssertNoThrow(try chat.post(author: viewer, text: "Next message", replyTo: nil, frame: nil, requestID: UUID().uuidString, now: start))
     }
     func testPlainTextBoundsDedupRepliesAndLikeOwnership() throws {
@@ -163,9 +165,10 @@ final class ChatGatewayTests: XCTestCase {
             let messages: [ChatMessage]
         }
         let host = ViewerGateway(assets: [:]), token = UUID().uuidString
-        host.update(ViewerSession(token: token, title: "Fixture", sample: true, state: .live,
-                                  playback: PlaybackDescriptor(origin: "http://127.0.0.1:1", path: "live", user: "guest", password: "fixture"),
-                                  revision: 7))
+        var session = ViewerSession(token: token, title: "Fixture", sample: true, state: .live,
+                                    playback: PlaybackDescriptor(origin: "http://127.0.0.1:1", path: "live", user: "guest", password: "fixture"),
+                                    revision: 7)
+        host.update(session)
         host.setAccess(approval: true, pointers: false)
         let port = try await host.start(address: "127.0.0.1")
         defer { host.stop() }
@@ -197,12 +200,14 @@ final class ChatGatewayTests: XCTestCase {
         let (pass, number) = try await join("Browser")
         let (otherPass, otherNumber) = try await join("Other")
         XCTAssertTrue(host.approve(number: number))
+        let empty = try await snapshot(pass)
+        let requestID = UUID().uuidString
         let start = Date(timeIntervalSince1970: 100)
         try host.lock.withLock {
             for index in 0..<100 {
                 try host.chat.post(author: .init(number: number, name: "Browser", color: .teal),
                                    text: String(repeating: "x", count: 500), replyTo: nil,
-                                   frame: index < 8 ? Data([1]) : nil, requestID: UUID().uuidString,
+                                   frame: index < 8 ? Data([1]) : nil, requestID: index == 0 ? requestID : UUID().uuidString,
                                    now: start.addingTimeInterval(Double(index)))
             }
         }
@@ -223,11 +228,46 @@ final class ChatGatewayTests: XCTestCase {
         XCTAssertNotEqual(other.version, first.version)
         XCTAssertEqual(other.messages.first?.ownMessage, false)
 
-        try host.reactChat(id: 1, reaction: .laugh, token: token)
+        func react(_ pass: String, _ reaction: ChatReaction) async throws {
+            let result = try await call("chat", pass: pass, body: ["action": "react", "id": 1, "reaction": reaction.rawValue])
+            XCTAssertEqual(result.0, 200)
+        }
+        try await react(pass, .heart)
+        try await react(otherPass, .laugh)
         let reacted = try await snapshot(pass, first.version)
-        XCTAssertEqual(reacted.messages.first?.reactions.first?.reaction, .laugh)
+        let otherReacted = try await snapshot(otherPass, other.version)
+        XCTAssertEqual(reacted.messages.first?.liked, true)
+        XCTAssertEqual(otherReacted.messages.first?.liked, false)
+        try await react(pass, .laugh)
+        try await react(otherPass, .heart)
+        let swapped = try await snapshot(pass, reacted.version)
+        let otherSwapped = try await snapshot(otherPass, otherReacted.version)
+        let before = try XCTUnwrap(reacted.messages.first)
+        let after = try XCTUnwrap(swapped.messages.first)
+        XCTAssertEqual(after.reactions.map(\.count), before.reactions.map(\.count))
+        XCTAssertEqual(after.reactions.first(where: \.selected)?.reaction, .laugh)
+        XCTAssertFalse(after.liked)
+        XCTAssertEqual(otherSwapped.messages.first?.reactions.first(where: \.selected)?.reaction, .heart)
+        XCTAssertEqual(otherSwapped.messages.first?.liked, true)
+
+        try await react(pass, .laugh)
+        let unlike = try await call("chat", pass: pass, body: ["action": "like", "id": 1, "liked": false])
+        XCTAssertEqual(unlike.0, 200)
+        host.removeChat(id: 999, token: token)
+        for action in ["post", "receipt"] {
+            let (status, data) = try await call("chat", pass: pass, body: ["action": action, "requestID": requestID])
+            XCTAssertEqual(status, 200)
+            XCTAssertEqual((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["messageID"] as? Int, 1)
+        }
+        let noChange = try await call("chat", pass: pass, version: swapped.version)
+        XCTAssertEqual(noChange.0, 200)
+        XCTAssertEqual(noChange.1, Data("null".utf8))
+        let legacy = try await call("chat", pass: pass)
+        XCTAssertEqual(legacy.0, 200)
+        XCTAssertEqual(try JSONDecoder().decode([ChatMessage].self, from: legacy.1), swapped.messages)
+
         host.removeChat(id: 100, token: token)
-        let removed = try await snapshot(pass, reacted.version)
+        let removed = try await snapshot(pass, swapped.version)
         XCTAssertEqual(removed.messages.last?.id, 99)
         host.setChatFramePermission(true)
         try host.postChat(text: "New frame", replyTo: nil, frame: SessionChatTests.jpeg(), revision: 7,
@@ -235,8 +275,19 @@ final class ChatGatewayTests: XCTestCase {
         let newFrame = try await snapshot(pass, removed.version)
         XCTAssertEqual(newFrame.messages.last?.id, 101)
         XCTAssertEqual(newFrame.messages.first?.hasFrame, false)
+
+        session.state = .stopped
+        host.update(session)
+        let stopped = try await call("chat", pass: pass, version: newFrame.version)
+        XCTAssertEqual(stopped.0, 403)
+        session.state = .live
+        host.update(session)
+        let reset = try await snapshot(pass, empty.version)
+        XCTAssertTrue(reset.messages.isEmpty)
+        XCTAssertNotEqual(reset.version, empty.version)
+
         XCTAssertTrue(host.remove(number: number))
-        let revoked = try await call("chat", pass: pass, version: newFrame.version)
+        let revoked = try await call("chat", pass: pass, version: reset.version)
         XCTAssertEqual(revoked.0, 403)
     }
 

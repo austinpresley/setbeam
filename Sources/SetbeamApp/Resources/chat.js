@@ -9,7 +9,7 @@
     const framePreview = $('chat-frame-preview'), removeFrame = $('chat-remove-frame'), cancelReply = $('chat-cancel-reply');
     let admitted = false, active = false, suspended = false, live = false, revision = -1, open = false, posting = false;
     let pictureRevision, captureReady = false, attachment, replyTo, replyName, replyUnavailable = false, pendingSend, blockedPass, currentPass;
-    let timer, generation = 0, pollFlight, pollAgain = false, history = [], historyVersion, lastJSON = '', renderedJSON = '';
+    let timer, generation = 0, pollFlight, pollAgain = false, history = [], historyVersion, historyKey = '', renderedHistoryKey = '';
     let readThrough = 0, lastActivity = 0, pollProblem = '', actionNotice = '';
     // On a phone held upright the conversation fills the space below the picture, so it stays open there.
     const dockQuery = globalThis.matchMedia?.('(max-width:600px) and (orientation:portrait)');
@@ -102,7 +102,7 @@
       rovingID=undefined;log.tabIndex=0;
       rows.clear(); log.replaceChildren(); blobs.forEach(URL.revokeObjectURL); blobs.clear(); loadingFrames.clear(); reactionWrites.clear();
       clearAttachment(); clearReply(); input.value = ''; sizeDraft();
-      history = []; historyVersion = undefined; lastJSON = ''; renderedJSON = ''; pollProblem = ''; actionNotice = ''; draftState();
+      history = []; historyVersion = undefined; historyKey = ''; renderedHistoryKey = ''; pollProblem = ''; actionNotice = ''; draftState();
       readThrough = 0; lastActivity = 0; updateUnread();
     }
     async function loadFrame(message, image) {
@@ -405,8 +405,8 @@
       if(menuID!==undefined)syncMenu();
     }
     function renderHistory(force = false) {
-      if (!open || (!force && renderedJSON === lastJSON)) return;
-      render(history); renderedJSON = lastJSON;
+      if (!open || (!force && renderedHistoryKey === historyKey)) return;
+      render(history); renderedHistoryKey = historyKey;
     }
     async function poll(force = false) {
       if (!admitted || !active || suspended) return;
@@ -421,12 +421,12 @@
             if (!Array.isArray(messages)) throw Error('Chat could not update. Try again.');
             history = messages;
             historyVersion = typeof result.version === 'string' ? result.version : undefined;
-            lastJSON = JSON.stringify(messages);
+            historyKey = historyVersion === undefined ? JSON.stringify(messages) : 'version:' + historyVersion;
             if (replyTo && !messages.some(message => message.id === replyTo)) replyUnavailable = true;
             updateUnread();
           }
           pollProblem = '';
-          if (open && renderedJSON === lastJSON) {
+          if (open && renderedHistoryKey === historyKey) {
             for (const row of rows.values()) {
               if (row.message.hasFrame && !blobs.has(row.message.id)) loadFrame(row.message, row.article.querySelector('img'));
             }

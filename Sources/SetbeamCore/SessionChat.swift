@@ -80,6 +80,8 @@ struct SessionChat {
         var reactions: [Int: ChatReaction] = [:]
     }
     private(set) var entries: [Entry] = []
+    // Changes whenever a participant's projected history can change.
+    private(set) var historyRevision: UInt64 = 0
     private var nextID = 1
     private struct RequestKey: Hashable { let author: Int; let id: String }
     private var receipts: [RequestKey: Int] = [:]
@@ -87,7 +89,12 @@ struct SessionChat {
     private var budgets: [Int: Budget] = [:]
     private var reactionBudgets: [Int: Budget] = [:]
     var lastMessageID: Int { nextID - 1 }
-    mutating func reset() { self = Self() }
+    mutating func reset() {
+        // A reset must invalidate earlier versions even if the share and pass stay the same.
+        let revision = historyRevision &+ 1
+        self = Self()
+        historyRevision = revision
+    }
     static func clean(_ text: String) -> String {
         let scalars = text.unicodeScalars.filter {
             (!CharacterSet.controlCharacters.contains($0) || $0 == "\n" || $0 == "\t") &&
@@ -129,6 +136,7 @@ struct SessionChat {
         if entries.count > Self.maxMessages { entries.removeFirst(entries.count - Self.maxMessages) }
         let frames = entries.indices.filter { entries[$0].frame != nil }
         for index in frames.prefix(max(0, frames.count - Self.maxFrames)) { entries[index].frame = nil }
+        historyRevision &+= 1
         return id
     }
     mutating func like(id: Int, author: Int, liked: Bool, now: Date) throws {
@@ -145,6 +153,7 @@ struct SessionChat {
         }
         try Self.rateLimit(author, now: now, budgets: &reactionBudgets)
         entries[index].reactions[author] = reaction
+        historyRevision &+= 1
     }
     private static func rateLimit(_ author: Int, now: Date, budgets: inout [Int: Budget]) throws {
         var budget = budgets[author] ?? Budget(tokens: 4, updatedAt: now)
@@ -169,7 +178,11 @@ struct SessionChat {
         }
     }
     func frame(_ id: Int) -> Data? { entries.first { $0.id == id }?.frame }
-    mutating func remove(_ id: Int) { entries.removeAll { $0.id == id } }
+    mutating func remove(_ id: Int) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries.remove(at: index)
+        historyRevision &+= 1
+    }
 
     /// Decode a bounded JPEG, reject decompression bombs and re-encode without metadata.
     static func sanitizedFrame(_ data: Data) throws -> Data {

@@ -135,27 +135,14 @@ extension ViewerGateway {
 
     private struct ChatAccessEnded: Error {}
 
-    // The caller holds the lock. This validator belongs to one admitted pass and is
-    // derived from the stored entries before projecting per-viewer flags or encoding JSON.
+    // The caller holds the lock and has checked admission. Scope the revision to the
+    // share and pass, since each participant receives their own history projection.
     private func chatVersion(token: String, pass: String) -> String {
         var hash = Hasher()
         hash.combine(token)
         hash.combine(pass)
-        hash.combine(chat.entries.count)
-        for entry in chat.entries {
-            hash.combine(entry.id)
-            hash.combine(entry.author.number)
-            hash.combine(entry.author.name)
-            hash.combine(entry.author.color)
-            hash.combine(entry.text)
-            hash.combine(entry.sentAt)
-            hash.combine(entry.replyTo)
-            hash.combine(entry.frame != nil)
-            hash.combine(entry.hadFrame)
-            hash.combine(entry.sampleFrame)
-            hash.combine(entry.reactions)
-        }
-        return "1-" + String(UInt(bitPattern: hash.finalize()), radix: 16)
+        hash.combine(chat.historyRevision)
+        return "2-" + String(UInt(bitPattern: hash.finalize()), radix: 16)
     }
 
     @discardableResult

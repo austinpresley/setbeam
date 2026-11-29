@@ -42,7 +42,7 @@ async function check() {
       if (name !== 'chat') return route.fulfill({body: ''});
       if (request.method() === 'GET') {
         if (failPoll) return json({error: 'Test outage'}, 503);
-        if (legacyPoll) { legacyPoll = false; return json(history); }
+        if (legacyPoll) return json(history);
         const encoded = JSON.stringify(history);
         if (lastHistory !== encoded) { lastHistory = encoded; chatVersion++; }
         const version = 'fixture-' + chatVersion;
@@ -83,6 +83,7 @@ async function check() {
     await wait(() => document.querySelectorAll('.chat-message').length === 3);
     assert.equal(await el('chat-unread').isHidden(), true, 'Unread excludes own messages and ID gaps');
     assert.match(await page.locator('.chat-message[data-id="8"]').innerText(), /Sample image no longer available/);
+    legacyPoll = false;
 
     await page.locator('.chat-message[data-id="1"] .chat-bubble').click({button: 'right'});
     await el('chat-menu-reply').click();
@@ -160,6 +161,12 @@ async function check() {
     assert.ok(Math.abs(await middle.evaluate(element => element.getBoundingClientRect().top) - before) < 2);
     history = history.filter(message => message.id !== 1130);
     await wait(() => document.activeElement.dataset.id === '1131');
+
+    legacyPoll = true;
+    for (const text of ['First legacy edit', 'Second legacy edit']) {
+      history = history.map(message => message.id === 1131 ? {...message, text} : message);
+      await page.locator('.chat-message[data-id="1131"]').getByText(text).waitFor({timeout: 8000});
+    }
     assert.deepEqual(errors, []);
     console.log('PASS: legacy and versioned chat, unchanged poll recovery, draft decisions, revision capture, uncertain send, unread counts, reaction order, scroll and focus');
   } finally {
