@@ -115,32 +115,119 @@ final class RuntimeOwnershipTests: XCTestCase {
         } catch { await runtime.shutdown(); throw error }
     }
 
-    func testAudienceRetriesInSoftwareWithoutRotatingItsLink() async throws {
+    func testEarlyResumeAndLiveSourceRecoveryKeepHardwareDecode() async throws {
         let paths = try runtimePaths()
-        let directory = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                                   appropriateFor: FileManager.default.temporaryDirectory, create: true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
+        let pause = directory.appendingPathComponent("pause-private-publisher")
+        let tools = try wrapFFmpeg(paths: paths, in: directory, body: """
+        for option in "$@"; do
+          case "$option" in
+            */Demo.mp4)
+              while [ -f \(shellQuoted(pause.path)) ]; do /bin/sleep 0.05; done
+              break
+              ;;
+          esac
+        done
+        """)
+        let runtime = MediaRuntime(paths: tools)
+        func waitFor(_ predicate: (RuntimeSnapshot) -> Bool) async throws -> RuntimeSnapshot {
+            let deadline = ContinuousClock.now + .seconds(12)
+            while ContinuousClock.now < deadline {
+                let state = await runtime.snapshot()
+                if predicate(state) { return state }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw SetbeamError.runtime("The expected source and audience state did not arrive.")
+        }
+        do {
+            _ = try await runtime.prepare(source: .sample, viewerAddress: "127.0.0.1")
+            _ = try await waitFor { $0.sourceAvailable }
+            let share = try await runtime.startSharing()
+            _ = try await waitFor { $0.audienceAvailable }
+            try await runtime.setHold(true)
+            let held = try await waitFor { $0.session.holding && $0.audienceAvailable }
+
+            try Data().write(to: pause)
+            await runtime.retrySource()
+            let holding = await runtime.snapshot()
+            XCTAssertTrue(holding.audienceAvailable)
+            XCTAssertEqual(holding.audienceRevision, held.audienceRevision)
+            try await runtime.setHold(false)
+            let waiting = await runtime.snapshot()
+            XCTAssertTrue(waiting.session.sharing)
+            XCTAssertFalse(waiting.session.holding)
+            XCTAssertFalse(waiting.audienceAvailable)
+            XCTAssertEqual(waiting.audienceRevision, held.audienceRevision, "A source without video must defer the hardware publisher.")
+            try FileManager.default.removeItem(at: pause)
+
+            let resumed = try await waitFor { $0.sourceAvailable && $0.audienceAvailable }
+            XCTAssertEqual(resumed.audienceRevision, held.audienceRevision + 1)
+            XCTAssertEqual(resumed.guestToken, share.guestToken)
+            let resumedStatus = await runtime.diagnosticStatus()
+            XCTAssertEqual(resumedStatus["audienceVideoToolbox"] as? Bool, true)
+
+            try Data().write(to: pause)
+            await runtime.retrySource()
+            _ = try await waitFor { !$0.sourceAvailable && !$0.audienceAvailable }
+            try FileManager.default.removeItem(at: pause)
+            let recovered = try await waitFor { $0.sourceAvailable && $0.audienceAvailable && $0.audienceRevision > resumed.audienceRevision }
+            XCTAssertEqual(recovered.guestToken, share.guestToken)
+            let recoveredStatus = await runtime.diagnosticStatus()
+            XCTAssertEqual(recoveredStatus["audienceVideoToolbox"] as? Bool, true)
+
+            try await runtime.setHold(true)
+            _ = try await waitFor { $0.session.holding && $0.audienceAvailable }
+            try Data().write(to: pause)
+            await runtime.retrySource()
+            try await runtime.setHold(false)
+            await runtime.stopSharing()
+            try FileManager.default.removeItem(at: pause)
+            let stopped = try await waitFor { $0.sourceAvailable }
+            XCTAssertFalse(stopped.session.sharing)
+            XCTAssertFalse(stopped.audienceAvailable)
+            XCTAssertNotEqual(stopped.guestToken, share.guestToken)
+            let privateProcesses = await runtime.processIDs()
+            XCTAssertEqual(privateProcesses.count, 2, "Source readiness after Stop must leave only the server and private publisher.")
+            await runtime.shutdown()
+        } catch { await runtime.shutdown(); throw error }
+    }
+
+    private func shellQuoted(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+
+    private func wrapFFmpeg(paths: RuntimePaths, in directory: URL, body: String) throws -> RuntimePaths {
         for name in ["mediamtx", "ffprobe", "setbeam-supervisor"] {
             let helper = paths.tools.appendingPathComponent(name)
             if FileManager.default.isExecutableFile(atPath: helper.path) {
                 try FileManager.default.createSymbolicLink(at: directory.appendingPathComponent(name), withDestinationURL: helper)
             }
         }
-        func quoted(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let marker = directory.appendingPathComponent("hardware-attempts")
         let wrapper = directory.appendingPathComponent("ffmpeg")
         try """
         #!/bin/sh
+        \(body)
+        exec \(shellQuoted(paths.tools.appendingPathComponent("ffmpeg").path)) "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
+        return RuntimePaths(tools: directory, fixtures: paths.fixtures)
+    }
+
+    func testAudienceRetriesInSoftwareWithoutRotatingItsLink() async throws {
+        let paths = try runtimePaths()
+        let directory = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                   appropriateFor: FileManager.default.temporaryDirectory, create: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let marker = directory.appendingPathComponent("hardware-attempts")
+        let tools = try wrapFFmpeg(paths: paths, in: directory, body: """
         for option in "$@"; do
           if [ "$option" = '-hwaccel' ]; then
-            printf '\\n' >> \(quoted(marker.path))
+            printf '\\n' >> \(shellQuoted(marker.path))
             exit 1
           fi
         done
-        exec \(quoted(paths.tools.appendingPathComponent("ffmpeg").path)) "$@"
-        """.write(to: wrapper, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
-        let runtime = MediaRuntime(paths: RuntimePaths(tools: directory, fixtures: paths.fixtures))
+        """)
+        let runtime = MediaRuntime(paths: tools)
         do {
             _ = try await runtime.prepare(source: .sample, viewerAddress: "127.0.0.1")
             let privateProcesses = await runtime.processIDs()

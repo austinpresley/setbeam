@@ -39,6 +39,7 @@ public actor MediaRuntime {
     private var sourcePublisher: ManagedChild?
     private var audiencePublisher: ManagedChild?
     private var audienceUsesVideoToolbox = false
+    private weak var audienceHardwareInput: ManagedChild?
     private var audienceNeedsSoftware = false
     private var source: VideoSource = .sample
     private var sourceNeedsConfiguration = false
@@ -571,12 +572,25 @@ public actor MediaRuntime {
         guard generation == audienceGeneration else { return }
         throw SetbeamError.runtime("The holding output did not become ready. The input has not changed.")
     }
-    private func launchAudience() throws {
-        guard sharing else { return }
-        var args = commonFFmpegArguments
+    private var wantsAudienceVideoToolbox: Bool {
         // These inputs use Setbeam's own even-size 8-bit H.264 private publisher or fixture.
         // Relayed streams can change codec, bit depth and geometry on the same address.
-        let directVideoToolbox = !holding && !audienceNeedsSoftware && (source == .sample || source.isMacCapture || source.isCapture)
+        !holding && !audienceNeedsSoftware && (source == .sample || source.isMacCapture || source.isCapture)
+    }
+
+    private var freshPrivatePublisher: ManagedChild? {
+        guard screenCapture?.lastError == nil, let publisher = sourcePublisher, publisher.isRunning,
+              let frame = publisher.lastVideoFrameAt, Date().timeIntervalSince(frame) < 6 else { return nil }
+        return publisher
+    }
+
+    private func launchAudience() throws {
+        guard sharing else { return }
+        let directVideoToolbox = wantsAudienceVideoToolbox
+        let hardwareInput = directVideoToolbox ? freshPrivatePublisher : nil
+        // A new source PID can appear before MediaMTX has a private stream for DESCRIBE.
+        guard !directVideoToolbox || hardwareInput != nil else { return }
+        var args = commonFFmpegArguments
         if holding {
             args += ["-re", "-stream_loop", "-1", "-i", paths.fixtures.appendingPathComponent("Hold.mp4").path,
                      "-c:v", "copy", "-c:a", "libopus", "-b:a", "64k", "-ar", "48000", "-ac", "2"]
@@ -597,6 +611,7 @@ public actor MediaRuntime {
         audiencePublisher = try child(holding ? "Audience holding output" : "Audience relay", "ffmpeg", args + publishArguments("live"),
                                       onFirstVideoFrame: firstVideoFrameObserver)
         audienceUsesVideoToolbox = directVideoToolbox
+        audienceHardwareInput = hardwareInput
         audienceStartedAt = Date(); audienceRevision += 1
     }
     /// Applies to the next audience encode. An active, unheld audience reconnects at the new rate.
@@ -827,7 +842,12 @@ public actor MediaRuntime {
     private func confirmFirstVideoFrame(from publisher: ManagedChild) async {
         await acquireOperation()
         defer { releaseOperation() }
-        let sourceStarting = sourcePublisher === publisher && !sessionState.sourceAvailable
+        let currentSource = sourcePublisher === publisher
+        if currentSource, sharing, audiencePublisher == nil, wantsAudienceVideoToolbox,
+           mediaServer?.isRunning == true, Date() >= nextAudienceRetry {
+            try? launchAudience()
+        }
+        let sourceStarting = currentSource && !sessionState.sourceAvailable
         let audienceStarting = audiencePublisher === publisher && sharing && !sessionState.audienceAvailable
         guard sourceStarting || audienceStarting else { return }
         // A report prompts the same path and format check used by the watchdog.
@@ -892,15 +912,21 @@ public actor MediaRuntime {
         }
         let audienceFrame = audiencePublisher?.lastVideoFrameAt
         let audienceStalled = Date().timeIntervalSince(audienceFrame ?? audienceStartedAt) > (audienceUsesVideoToolbox && audienceFrame == nil ? 6 : 12)
-        if !replacingSource, sharing, mediaServer?.isRunning == true, (audiencePublisher?.isRunning != true || audienceStalled), Date() >= nextAudienceRetry {
-            if audienceUsesVideoToolbox {
-                audienceNeedsSoftware = true
-                log.record("audience.publisher.software-retry")
+        if !replacingSource, sharing, mediaServer?.isRunning == true,
+           (audiencePublisher?.isRunning != true || audienceStalled), Date() >= nextAudienceRetry {
+            let input = wantsAudienceVideoToolbox ? freshPrivatePublisher : nil
+            if let publisher = audiencePublisher {
+                // Only attribute failure to the decoder while its own private publisher is healthy.
+                if audienceUsesVideoToolbox, let input, input === audienceHardwareInput {
+                    audienceNeedsSoftware = true
+                    log.record("audience.publisher.software-retry")
+                }
+                log.record("audience.restart", ["reason": publisher.isRunning ? "stalled" : "exited", "failures": audienceFailures + 1,
+                                                "holding": holding, "error": String(publisher.recentError.suffix(300))])
+                publisher.stop(); audiencePublisher = nil
             }
+            guard !wantsAudienceVideoToolbox || input != nil else { return problem }
             audienceFailures += 1; nextAudienceRetry = Date().addingTimeInterval(min(10, pow(1.6, Double(audienceFailures))))
-            log.record("audience.restart", ["reason": audiencePublisher?.isRunning != true ? "exited" : "stalled", "failures": audienceFailures,
-                                            "holding": holding, "error": String((audiencePublisher?.recentError ?? "").suffix(300))])
-            audiencePublisher?.stop(); audiencePublisher = nil
             try? launchAudience()
         }
         return problem
@@ -1016,7 +1042,7 @@ public actor MediaRuntime {
         incomingRelay.stop()
         lifetime = UUID(); healthTask?.cancel(); healthTask = nil
         controllerFailures = 0
-        audienceNeedsSoftware = false; audienceUsesVideoToolbox = false
+        audienceNeedsSoftware = false; audienceUsesVideoToolbox = false; audienceHardwareInput = nil
         sessionState.end(); observedFrameAt = nil; observedStage = .preparingMonitor
         observedSourceAudio = false; observedAudienceAudio = false; observedProblem = nil
         accsoonReceiver.stop(); accsoonDiscovery.stop()
