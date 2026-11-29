@@ -1,5 +1,102 @@
 # Setbeam status
 
+## Opt-in media paths, 2026-11-29
+
+Quit Setbeam first, then run the developer build from the folder containing
+the extracted app to enable all three paths for that launch.
+
+```sh
+SETBEAM_PREVIEW_IOSURFACE=1 \
+SETBEAM_DIRECT_SCREEN_PREVIEW=1 \
+SETBEAM_EXPERIMENTAL_RTSP_VIDEOTOOLBOX=1 \
+./Setbeam.app/Contents/MacOS/Setbeam
+```
+
+Guarded external RTSP audience decoding is available with
+`SETBEAM_EXPERIMENTAL_RTSP_VIDEOTOOLBOX=1`. The bundled helper checks the
+active H.264 or HEVC parameter set and decoded picture for explicit
+square-pixel, video-range BT.709 SDR in 8-bit NV12. The filter time base
+preserves distinct picture timestamps through encoding. An unsupported
+format switches the audience publisher to software. The private publisher
+and viewing link survive.
+
+Generated H.264 and HEVC B-frame streams and an irregular HEVC fixture
+passed the focused check with packaged helpers. A live H.264 parameter-set
+change switched only the audience publisher. Chrome recovered on the
+original tab and presented 26 moving pictures with 52,800 audio samples
+and nonzero audio energy over the measurement interval. The private
+monitor published 1,078 pictures with a maximum 58 ms gap, with one
+upstream reader. The native test package also used hardware on tagged 1080p24
+H.264 with B frames and software on full-range H.264 and HEVC Main 10.
+Private playback kept advancing through each Stop. The packaged source
+switch put viewers on Hold, retired the old RTSP reader, and resumed with
+the generated window selected. These checks used generated loopback media.
+In two alternating pairs using the same tagged 1080p24 H.264 feed,
+the audience FFmpeg process used a median 12.20% of one core with
+software decoding and 3.10% with guarded VideoToolbox over seven seconds.
+
+`SETBEAM_DIRECT_SCREEN_PREVIEW=1` enables an app-owned NV12 copy of the
+picture selected for Mac capture encoding. Three buffers bound that
+path and retiring the capture releases unused copies. Renderers share
+the latest picture. The private relay still determines readiness,
+and remains the source for Save Frame, audience sharing, and monitor
+fallback. Both visible Mac previews accepted frames from the generated
+window at 30 and 1 fps with zero private preview helpers. Hold survived
+private publisher replacement, and video advanced after Stop and after
+the window was minimized and restored. Direct video also retains the
+existing no-audio notice when the operator unmutes a silent input.
+
+`SETBEAM_PREVIEW_IOSURFACE=1` enables authenticated surface transfer for
+eligible native decoder frames. Raw and IOSurface helpers use the same
+eight-slot budget across decoder replacement. The packaged 4K30 Sample
+advanced in both visible windows through mute cycling and preview-helper
+replacement. With all three flags enabled, the final package imported 100
+surfaces from tagged 1080p RTSP and 125 from 4K RTSP during the observed
+intervals. The audience used guarded hardware decoding with one upstream
+reader. Full-range H.264 used IOSurfaces for monitoring and software for
+the audience. HEVC Main 10 used raw preview and software audience decode.
+Switching the 4K feed to the generated window held the audience, retired
+the RTSP reader, and activated direct monitoring before Resume. Force
+Quit reaped all six observed process groups. At initial startup,
+the private path can return RTSP 404 before its publisher is online. The
+bridge now returns a distinct temporary exit so the app retries the same
+transport when the relay becomes ready. An isolated packaged smoke check
+confirmed that exit status for an unpublished path.
+
+The first 30 fps recovery check missed the unavailable interval in the
+one-second UI telemetry. The runtime logged a 240 ms transition. The
+rerun checks the runtime event and the replacement publisher identity.
+The preview-helper restart check also matches the new supervisor against
+the fresh telemetry to distinguish it from the retired helper's file.
+
+The full local check on the combined checkout passed 421 XCTest cases
+with nine opt-in skips, 39 Python tests, 90 Node checks, and all ten
+media probes. Keyframes of 1,750 KiB reached local monitoring with 515
+decoded pictures and no errors in seven seconds. The final developer
+archive at `be9685f` passed strict signature, linkage and provenance
+audits, the raw preview bridge check, and 35 focused cases with all three
+flags enabled. A 60-second 4K soak passed with three deliberately retained
+pictures from retired decoders, hidden windows, Hold, Resume, and Stop.
+App footprint peaked at 136 MiB in the surface run and settled to 63 MiB
+in the last sample. These are process footprints and include Core Video's
+accounting for shared surfaces.
+
+Two alternating pairs used the same final Mac package, silent 4K30 sample,
+and visible main and floating previews. Over seven measured seconds per
+arm, median CPU for the app and its preview helpers fell from 29.82% to
+16.33% of one core with IOSurface transfer. Both arms published about
+30.1 pictures per second. The measurement excludes other processes and
+system video services.
+
+Checks use generated sources and the Mac's current operating system. The
+paths are opt-in while physical inputs, live display-mode changes, and
+older macOS versions get separate qualification. The IOSurface spawn
+setup uses macOS SPI and falls back if that API is unavailable.
+
+Local results are under `build/logs/media-path-integration/`.
+Austin Deliveries verified the Mac developer archive under Setbeam /
+Media Paths.
+
 ## Steady-state work and source recovery, 2026-11-29
 
 This round starts at `3b0ef5f`. The viewer gateway uses one monotonic
