@@ -9,7 +9,7 @@ import XCTest
 final class DirectScreenMonitorTests: XCTestCase {
     @MainActor func testCoalescedReplacementClearsLayersAndKeepsCapturePTS() throws {
         let feed = DirectScreenPreview(), original = UUID(), replacement = UUID()
-        let player = NativePreview(audioEnabled: false, tools: URL(fileURLWithPath: "/nonexistent"))
+        let player = NativePreview(tools: URL(fileURLWithPath: "/nonexistent"))
         defer { player.stop() }
         var pixel: CVPixelBuffer?
         XCTAssertEqual(CVPixelBufferCreate(nil, 64, 36, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
@@ -37,6 +37,14 @@ final class DirectScreenMonitorTests: XCTestCase {
         XCTAssertEqual(player.picture?.displaySample?.presentationTimeStamp, pts + duration)
         XCTAssertTrue(player.hasFreshScreenPicture(for: replacement))
         XCTAssertNil(player.decoderGeneration)
+
+        var soundProblems: [String] = []
+        player.onSoundUnavailable = { soundProblems.append($0) }
+        player.muted = false
+        player.checkHealth(sourceAvailable: true, screenGeneration: replacement)
+        player.checkHealth(sourceAvailable: true, screenGeneration: replacement)
+        XCTAssertEqual(soundProblems, ["This input did not provide local sound. Video monitoring continues."])
+        XCTAssertTrue(player.hasFreshScreenPicture(for: replacement))
     }
 
     /// Uses only windows created by this test, owned helper groups, and loopback ports chosen at runtime.

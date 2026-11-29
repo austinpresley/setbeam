@@ -147,19 +147,14 @@ import SetbeamPreviewIPC
         observeHealth()
     }
     private func observeHealth() {
-        if observeDirectScreenHealth() { return }
+        if observeDirectScreenHealth() {
+            reportSoundProblem(stats: diagnostics, playing: picture != nil)
+            return
+        }
         let stats = diagnostics
         let playing = pictureIsFresh(stats: stats)
         onPlaybackState?(playing, playing ? nil : stats.error ?? decoder?.recentError)
-        if audioEnabled, !muted, playing, !soundFailureReported {
-            let timedOut = soundRequestedAt.map { Date().timeIntervalSince($0) > 4 } ?? false
-            let message: String?
-            if stats.hasAudio == false { message = "This input did not provide local sound. Video monitoring continues." }
-            else if let error = stats.audioError { message = error }
-            else if timedOut && !stats.audioRendering { message = "The audio device did not respond. Check the Mac's sound output and try again. Video monitoring continues." }
-            else { message = nil }
-            if let message { soundFailureReported = true; onSoundUnavailable?(message) }
-        }
+        reportSoundProblem(stats: stats, playing: playing)
         writeTelemetry(stats: stats, playing: playing)
         if sourceReady, (decoder?.isRunning != true || Date().timeIntervalSince(max(lastFrameAt, decoderStartedAt, stats.surfaceDemandAt)) > 8 || stats.error != nil),
            Date() >= nextRetry {
@@ -173,6 +168,18 @@ import SetbeamPreviewIPC
             retry()
         }
     }
+
+    private func reportSoundProblem(stats: PreviewPlaybackStats, playing: Bool) {
+        guard audioEnabled, !muted, playing, !soundFailureReported else { return }
+        let timedOut = soundRequestedAt.map { Date().timeIntervalSince($0) > 4 } ?? false
+        let message: String?
+        if stats.hasAudio == false { message = "This input did not provide local sound. Video monitoring continues." }
+        else if let error = stats.audioError { message = error }
+        else if timedOut && !stats.audioRendering { message = "The audio device did not respond. Check the Mac's sound output and try again. Video monitoring continues." }
+        else { message = nil }
+        if let message { soundFailureReported = true; onSoundUnavailable?(message) }
+    }
+
     func writeTelemetry(stats: PreviewPlaybackStats, playing: Bool) {
         let args = CommandLine.arguments
         guard audioEnabled, let index = args.firstIndex(of: "--native-preview-file"), index + 1 < args.count else { return }
