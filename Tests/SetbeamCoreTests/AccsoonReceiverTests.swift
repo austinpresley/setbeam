@@ -206,6 +206,37 @@ final class AccsoonReceiverTests: XCTestCase {
         XCTAssertTrue(sets.allSatisfy { $0[1] & 0x80 == 0 })
     }
 
+    func testHEVCAnnexBStartCodesPreserveExactRTPPackets() throws {
+        let annexB = Data([
+            0xff, 0, 0, 0, 1, // Ignore leading bytes and the first empty NAL.
+            0, 0, 1, 0x02, 0x09, 0, 0, 3, 1, // Keep the escaped start code.
+            0, 0, 0, 0, 1, 0x50, 1, 0x55, // The extra zero belongs to the preceding NAL.
+            0, 0, 1 // The final empty NAL emits no packet.
+        ])
+        let rawNAL = Data([0x02, 0x09, 0x66])
+        let expected = [
+            Data([0x80, 0x60, 0, 0, 0, 1, 0x5f, 0x90, 0, 0, 0, 0, 0x02, 0x09, 0, 0, 3, 1, 0]),
+            Data([0x80, 0x60, 0, 1, 0, 1, 0x5f, 0x90, 0, 0, 0, 0, 0x50, 1, 0x55]),
+            Data([0x80, 0xe0, 0, 2, 0, 2, 0xbf, 0x20, 0, 0, 0, 0, 0x02, 0x09, 0x66])
+        ]
+        for prefixLength in [0, 16] {
+            let prefix = Data(repeating: 0xff, count: prefixLength)
+            var packetizer = AccsoonRTPPacketizer(payloadType: 96)
+            var packets = try packetizer.hevc((prefix + annexB).dropFirst(prefixLength), timestamp: 1_000_000)
+            packets += try packetizer.hevc((prefix + rawNAL).dropFirst(prefixLength), timestamp: 2_000_000)
+            let initialSequence = sequence(try XCTUnwrap(packets.first))
+            let normalized = packets.map { packet in
+                var packet = packet
+                let relativeSequence = sequence(packet) &- initialSequence
+                packet[2] = UInt8(relativeSequence >> 8)
+                packet[3] = UInt8(truncatingIfNeeded: relativeSequence)
+                packet.replaceSubrange(8..<12, with: [0, 0, 0, 0])
+                return packet
+            }
+            XCTAssertEqual(normalized, expected)
+        }
+    }
+
     func testRandomAccessPictureReplaysParametersMissedByALateDecoder() throws {
         let vps = Data([0x40, 1, 0x11]), sps = Data([0x42, 1, 0x22]), pps = Data([0x44, 1, 0x33])
         let idr = Data([0x26, 1, 0x55]), inter = Data([0x02, 1, 0x66])

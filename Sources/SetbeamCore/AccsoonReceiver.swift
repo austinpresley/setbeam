@@ -768,21 +768,24 @@ struct AccsoonRTPPacketizer {
     }
 
     private static func nalUnits(_ data: Data) -> [Data] {
-        var starts: [(offset: Int, length: Int)] = []
-        var offset = 0
-        while offset + 2 < data.count {
-            if data[offset] == 0, data[offset + 1] == 0 {
-                if data[offset + 2] == 1 { starts.append((offset, 3)); offset += 3; continue }
-                if offset + 3 < data.count, data[offset + 2] == 0, data[offset + 3] == 1 {
-                    starts.append((offset, 4)); offset += 4; continue
+        let starts = data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            var starts: [(offset: Int, length: Int)] = []
+            var offset = 0
+            while offset + 2 < bytes.count {
+                if bytes[offset] == 0, bytes[offset + 1] == 0 {
+                    if bytes[offset + 2] == 1 { starts.append((offset, 3)); offset += 3; continue }
+                    if offset + 3 < bytes.count, bytes[offset + 2] == 0, bytes[offset + 3] == 1 {
+                        starts.append((offset, 4)); offset += 4; continue
+                    }
                 }
+                offset += 1
             }
-            offset += 1
+            return starts
         }
-        guard !starts.isEmpty else { return data.isEmpty ? [] : [data] }
+        guard !starts.isEmpty else { return data.isEmpty ? [] : [Data(data)] }
         return starts.enumerated().compactMap { index, start in
-            let end = index + 1 < starts.count ? starts[index + 1].offset : data.count
-            let beginning = start.offset + start.length
+            let end = index + 1 < starts.count ? data.startIndex + starts[index + 1].offset : data.endIndex
+            let beginning = data.startIndex + start.offset + start.length
             return end > beginning ? Data(data[beginning..<end]) : nil
         }
     }
