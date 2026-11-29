@@ -15,7 +15,8 @@ public final class ManagedChild: @unchecked Sendable {
     private var frameTime: Date?
     public let name: String
 
-    public init(name: String, executable: URL, arguments: [String], directory: URL, onOutput: (@Sendable (Data) -> Void)? = nil, standardInput: FileHandle? = nil) throws {
+    public init(name: String, executable: URL, arguments: [String], directory: URL, onOutput: (@Sendable (Data) -> Void)? = nil,
+                standardInput: FileHandle? = nil, onFirstVideoFrame: (@Sendable (ManagedChild) -> Void)? = nil) throws {
         self.name = name
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
@@ -58,7 +59,7 @@ public final class ManagedChild: @unchecked Sendable {
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil; return }
             if let onOutput { onOutput(data) }
-            else { self?.consumeProgress(String(decoding: data, as: UTF8.self)) }
+            else if let self, self.consumeProgress(String(decoding: data, as: UTF8.self)) { onFirstVideoFrame?(self) }
         }
         errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
@@ -71,8 +72,9 @@ public final class ManagedChild: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         stderrText = String((stderrText + Redaction.text(text)).suffix(12_000))
     }
-    private func consumeProgress(_ text: String) {
+    private func consumeProgress(_ text: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        let hadFrame = frameTime != nil
         outputText = String((outputText + text).suffix(48_000))
         progressText += text
         while let end = progressText.firstIndex(of: "\n") {
@@ -82,6 +84,7 @@ public final class ManagedChild: @unchecked Sendable {
             }
         }
         if progressText.count > 4096 { progressText = String(progressText.suffix(4096)) }
+        return !hadFrame && frameTime != nil
     }
     public var recentError: String { lock.lock(); defer { lock.unlock() }; return stderrText }
     public var capturedOutput: String { lock.lock(); defer { lock.unlock() }; return Redaction.text(outputText) }

@@ -280,13 +280,16 @@ public actor MediaRuntime {
          "-f", "h264", "-framerate", String(frameRate), "-i", "pipe:0"]
     }
     private var commonFFmpegArguments: [String] {
-        ["-nostdin", "-hide_banner", "-loglevel", "warning", "-progress", "pipe:1", "-stats_period", "1"]
+        // FFmpeg can wait a full report interval twice before first positive video progress.
+        ["-nostdin", "-hide_banner", "-loglevel", "warning", "-progress", "pipe:1", "-stats_period", "0.2"]
     }
     private func publisherURL(_ path: String) -> String { "rtsp://publisher:\(publisherPassword)@127.0.0.1:\(rtspPort)/\(path)" }
     private func publishArguments(_ path: String) -> [String] { ["-f", "rtsp", "-rtsp_transport", "tcp", publisherURL(path)] }
-    private func child(_ name: String, _ executable: String, _ arguments: [String], onOutput: (@Sendable (Data) -> Void)? = nil) throws -> ManagedChild {
+    private func child(_ name: String, _ executable: String, _ arguments: [String], standardInput: FileHandle? = nil,
+                       onFirstVideoFrame: (@Sendable (ManagedChild) -> Void)? = nil, onOutput: (@Sendable (Data) -> Void)? = nil) throws -> ManagedChild {
         guard let directory else { throw SetbeamError.runtime("Media session has not been prepared.") }
-        return try ManagedChild(name: name, executable: paths.tools.appendingPathComponent(executable), arguments: arguments, directory: directory, onOutput: onOutput)
+        return try ManagedChild(name: name, executable: paths.tools.appendingPathComponent(executable), arguments: arguments,
+                                directory: directory, onOutput: onOutput, standardInput: standardInput, onFirstVideoFrame: onFirstVideoFrame)
     }
 
     private func launchServer() async throws {
@@ -296,11 +299,11 @@ public actor MediaRuntime {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configuration.path)
         let generation = audienceGeneration
         // MediaMTX logs reader discards and rejected input on stdout.
-        mediaServer = try child("MediaMTX", "mediamtx", [configuration.path]) { [serverWarnings, log] data in
+        mediaServer = try child("MediaMTX", "mediamtx", [configuration.path], onOutput: { [serverWarnings, log] data in
             for entry in serverWarnings.consume(String(decoding: data, as: UTF8.self)) {
                 log.record("server.warning", ["message": entry.message, "repeats": entry.repeats])
             }
-        }
+        })
         var ready = false
         defer {
             if !ready { mediaServer?.stop(); mediaServer = nil }
@@ -351,14 +354,15 @@ public actor MediaRuntime {
             accsoonInput = nil
         }
         sourceArguments = try makeSourceArguments(displayFrameRate: displayFrameRate, accsoonInput: accsoonInput)
-        if source.isMacCapture, let directory {
+        if source.isMacCapture {
             // A closed or hidden window fails here, before any helper starts, so retries stay cheap.
             if case .macWindow(let identity) = source { try MacWindowLocator.require(identity) }
             let pipe = Pipe()
             let capture = MacScreenCapture(retirement: screenRetirement)
             capture.setPresenterCursorHighlight(presenterCursorHighlight)
             do {
-                sourcePublisher = try ManagedChild(name: "Screen input", executable: paths.tools.appendingPathComponent("ffmpeg"), arguments: sourceArguments, directory: directory, standardInput: pipe.fileHandleForReading)
+                sourcePublisher = try child("Screen input", "ffmpeg", sourceArguments, standardInput: pipe.fileHandleForReading,
+                                            onFirstVideoFrame: firstVideoFrameObserver)
                 try pipe.fileHandleForReading.close()
                 screenCapture = capture
                 switch source {
@@ -373,7 +377,7 @@ public actor MediaRuntime {
                 throw error
             }
         } else {
-            do { sourcePublisher = try child("Source input", "ffmpeg", sourceArguments) }
+            do { sourcePublisher = try child("Source input", "ffmpeg", sourceArguments, onFirstVideoFrame: firstVideoFrameObserver) }
             catch {
                 if accsoonInput != nil { accsoonReceiver.stop(); try? accsoonDiscovery.start() }
                 throw error
@@ -466,8 +470,8 @@ public actor MediaRuntime {
         try sessionState.setHold(enabled); sessionState.updateAudience(available: false)
         log.record(enabled ? "hold.on" : "hold.off")
         publishSnapshot()
-        // The old publisher is still sending source media as Hold begins.
-        audiencePublisher?.stop(timeout: enabled ? 0 : 2); audiencePublisher = nil
+        // The old publisher must stop sending video before the new output starts.
+        audiencePublisher?.stop(timeout: 0); audiencePublisher = nil
         resetAudienceRetry()
         try launchAudience()
         _ = await refreshSnapshot()
@@ -590,7 +594,8 @@ public actor MediaRuntime {
                 directVideoToolbox: directVideoToolbox,
                 adaptiveScreenCadence: source.isMacCapture && screenFrameRate != .fps1 && ScreenFrameCadence.adaptationEnabled) + ["-c:a", "copy"]
         }
-        audiencePublisher = try child(holding ? "Audience holding output" : "Audience relay", "ffmpeg", args + publishArguments("live"))
+        audiencePublisher = try child(holding ? "Audience holding output" : "Audience relay", "ffmpeg", args + publishArguments("live"),
+                                      onFirstVideoFrame: firstVideoFrameObserver)
         audienceUsesVideoToolbox = directVideoToolbox
         audienceStartedAt = Date(); audienceRevision += 1
     }
@@ -816,6 +821,18 @@ public actor MediaRuntime {
         if operationWaiters.isEmpty { operationActive = false }
         else { operationWaiters.removeFirst().resume() }
     }
+    private var firstVideoFrameObserver: @Sendable (ManagedChild) -> Void {
+        { [weak self] publisher in Task { await self?.confirmFirstVideoFrame(from: publisher) } }
+    }
+    private func confirmFirstVideoFrame(from publisher: ManagedChild) async {
+        await acquireOperation()
+        defer { releaseOperation() }
+        let sourceStarting = sourcePublisher === publisher && !sessionState.sourceAvailable
+        let audienceStarting = audiencePublisher === publisher && sharing && !sessionState.audienceAvailable
+        guard sourceStarting || audienceStarting else { return }
+        // A report prompts the same path and format check used by the watchdog.
+        _ = await refreshSnapshot(problem: observedProblem, earlyReadinessCheck: true)
+    }
     private func startHealthLoop() {
         healthTask?.cancel()
         let current = lifetime
@@ -889,13 +906,15 @@ public actor MediaRuntime {
         return problem
     }
 
-    @discardableResult private func refreshSnapshot(problem: String? = nil) async -> RuntimeSnapshot {
+    @discardableResult private func refreshSnapshot(problem: String? = nil, earlyReadinessCheck: Bool = false) async -> RuntimeSnapshot {
         let lastFrame = sourcePublisher?.lastVideoFrameAt
         let serverRunning = directory != nil && mediaServer?.isRunning == true
+        // Keep a speculative read from holding up a lifecycle command on a slow controller.
+        let pathTimeout: TimeInterval = earlyReadinessCheck ? 0.1 : 2
         var controllerResponded = serverRunning
         var localPath: [String: Any]?
         if serverRunning {
-            do { localPath = try await mediaPath("local") }
+            do { localPath = try await mediaPath("local", timeout: pathTimeout) }
             catch { controllerResponded = false }
         }
         let localReady = localPath?["available"] as? Bool ?? false
@@ -908,10 +927,14 @@ public actor MediaRuntime {
         var audiencePath: [String: Any]?
         let generation = audienceGeneration
         if sharing && controllerResponded {
-            do { audiencePath = try await mediaPath("live") }
+            do { audiencePath = try await mediaPath("live", timeout: pathTimeout) }
             catch { controllerResponded = false }
         }
-        if serverRunning { controllerFailures = controllerResponded ? 0 : controllerFailures + 1 }
+        // Leave a failed early check to the watchdog. It samples controller health on a fixed cadence.
+        if earlyReadinessCheck && !controllerResponded { return snapshot() }
+        if serverRunning {
+            controllerFailures = controllerResponded ? 0 : controllerFailures + 1
+        }
         let audienceReady = audiencePath?["available"] as? Bool ?? false
         let audienceFresh = audiencePublisher?.lastVideoFrameAt.map { Date().timeIntervalSince($0) < 6 } ?? false
         let transmitterFound: Bool
@@ -1006,17 +1029,17 @@ public actor MediaRuntime {
         publishSnapshot()
     }
 
-    private func mediaPath(_ name: String) async throws -> [String: Any]? {
-        let path = try await api("/v3/paths/get/\(name)", missingIsEmpty: true)
+    private func mediaPath(_ name: String, timeout: TimeInterval = 2) async throws -> [String: Any]? {
+        let path = try await api("/v3/paths/get/\(name)", missingIsEmpty: true, timeout: timeout)
         if path.isEmpty { return nil }
         guard path["available"] is Bool else { throw SetbeamError.runtime("The media controller returned an invalid path.") }
         return path
     }
 
     private func api(_ path: String, method: String = "GET", object: [String: Any]? = nil,
-                     missingIsEmpty: Bool = false) async throws -> [String: Any] {
+                     missingIsEmpty: Bool = false, timeout: TimeInterval = 2) async throws -> [String: Any] {
         let url = URL(string: "http://127.0.0.1:\(apiPort)\(path)")!
-        var request = URLRequest(url: url, timeoutInterval: 2); request.httpMethod = method
+        var request = URLRequest(url: url, timeoutInterval: timeout); request.httpMethod = method
         request.setValue("Basic " + Data("admin:\(adminPassword)".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
         if let object { request.httpBody = try JSONSerialization.data(withJSONObject: object); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await URLSession.shared.data(for: request)

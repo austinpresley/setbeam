@@ -171,6 +171,10 @@ link, session number, join time and admission before changing viewer access.
 
 MediaRuntime owns sharing, Hold, monitoring, and media health. Its own watchdog
 reconciles failed or stalled processes every 500 ms independently of the UI.
+The first positive frame report from each current publisher prompts an earlier
+readiness check against the same MediaMTX path and codec requirements.
+Switching to or from Hold closes the old publisher's group before starting the
+replacement on the same viewing link.
 Lifecycle commands and recovery share a serialized operation queue, including
 across actor suspension points. Shutdown cancels the watchdog and invalidates
 its lifetime before removing owned processes.
