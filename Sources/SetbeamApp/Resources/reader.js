@@ -35,6 +35,7 @@ class MediaMTXWebRTCReader {
   #state = "getting_codecs";
   #restartTimeout = null;
   #attempt = null;
+  #attemptStartedAt = Date.now();
   #codecProbe = new AbortController();
   #nonAdvertisedCodecs;
 
@@ -61,6 +62,11 @@ class MediaMTXWebRTCReader {
   // Diagnostics read the existing peer.
   getStats() {
     return this.#attempt?.pc?.getStats() ?? Promise.resolve(new Map());
+  }
+
+  get attemptStartedAt() {
+    // Backoff owns the next attempt. Before negotiation, construction time also bounds codec probing failures.
+    return this.#state === "restarting" ? undefined : this.#attemptStartedAt;
   }
 
   static #supportsNonAdvertisedCodec(codec, fmtp, signal) {
@@ -459,6 +465,7 @@ class MediaMTXWebRTCReader {
   async #start() {
     const attempt = {requests: new Set(), candidates: []};
     this.#attempt = attempt;
+    this.#attemptStartedAt = Date.now();
     attempt.deadline = setTimeout(() => this.#retry(attempt, "WHEP negotiation timed out"), 8000);
     try {
       const iceServers = await this.#request(attempt, this.#conf.url, {method: "OPTIONS"}, response => {

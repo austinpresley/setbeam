@@ -8,7 +8,7 @@
   let reader, mode = 'connecting', config, revision = -1, displayedRevision, lastFrameAt;
   let mediaStream, frameCallback, mediaGeneration = 0, playAttempt = 0, soundEnabled = false;
   let playBlocked = false, unavailable = false, suspended = false, stateKnown = false, admissionConfirmed = false;
-  let readerStartedAt = 0, readerGeneration = 0, hasAudio = false, everPlayed = false;
+  let readerGeneration = 0, hasAudio = false, everPlayed = false;
   const player = document.getElementById('player');
   const pip = document.getElementById('pip');
   const fullscreen = document.getElementById('fullscreen');
@@ -48,7 +48,10 @@
   const liveTrack = () => !!mediaStream?.getVideoTracks().some(track => track.readyState === 'live' && !track.muted);
   const playing = () => running() && mode === 'live' && liveTrack() && !video.paused &&
     video.readyState >= 2 && lastFrameAt !== undefined && Date.now() - lastFrameAt < 6000;
-  const stalled = () => !document.hidden && !playBlocked && Date.now() - (lastFrameAt ?? readerStartedAt) > 10000;
+  const stalled = () => {
+    const progressAt = lastFrameAt ?? reader.attemptStartedAt;
+    return !document.hidden && !playBlocked && progressAt !== undefined && Date.now() - progressAt > 10000;
+  };
   const pointers = globalThis.SetbeamPointers?.attach({
     pass: () => pass, name: () => viewerName, color: () => viewerColor, nameLocked,
     editIdentity: () => openEditor(), live: playing, displayedRevision: () => displayedRevision
@@ -345,7 +348,6 @@
   }
   function startReader() {
     if (reader) closeReader();
-    readerStartedAt = Date.now();
     const generation = readerGeneration, publisher = revision;
     const watched = new WeakSet();
     const watchVideo = track => {

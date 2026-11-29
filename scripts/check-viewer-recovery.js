@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const test = require('node:test');
 const controller = fs.readFileSync('Sources/SetbeamApp/Resources/viewer.js', 'utf8');
+const whepReader = fs.readFileSync('Sources/SetbeamApp/Resources/reader.js', 'utf8');
 
 function browser(options = {}) {
   let joinValue = options.join, heartbeatValue;
@@ -84,7 +85,7 @@ function browser(options = {}) {
     clearTimeout(id) { timers.delete(id); }, setInterval(fn) { interval = fn; return fn; }, clearInterval(id) { if (id === interval) interval = undefined; },
     MediaMTXWebRTCReader: class {
       constructor(config) {
-        this.config = config; this.closed = false; readers.push(this);
+        this.config = config; this.closed = false; this.attemptStartedAt = now; readers.push(this);
         if (options.stats) this.getStats = () => {
           if (statsError) return Promise.reject(new Error('Statistics unavailable'));
           if (options.deferStats) return new Promise(resolve => { resolveStats = resolve; });
@@ -169,8 +170,21 @@ function browser(options = {}) {
     return {color: () => viewer.color(), identityChanged() { pointerUpdates.identityChanges++; }, update(value) { pointerUpdates.push(value); }};
   }};
   else context.SetbeamPointers = {COLORS: palette, attach() { return undefined; }};
+  if (options.whep) {
+    const fetch = context.fetch;
+    const {fetch: fetchWhep, ...webrtc} = options.whep.context;
+    Object.assign(context, webrtc);
+    context.fetch = (url, request) => url.startsWith('http://localhost/live/whep')
+      ? fetchWhep(url, request) : fetch(url, request);
+    vm.runInNewContext(whepReader, context);
+    context.MediaMTXWebRTCReader = context.window.MediaMTXWebRTCReader;
+  }
   vm.runInNewContext(controller, context);
   const settle = async () => { for (let n = 0; n < 120; n++) await Promise.resolve(); };
+  function advanceTimers(ms) {
+    now += ms;
+    for (const [id, timer] of [...timers]) if (timer.due <= now && timers.delete(id)) timer.fn();
+  }
   function frame() {
     const video = element('video'); video.currentTime += 1;
     frames++;
@@ -214,9 +228,9 @@ function browser(options = {}) {
       source.onmessage({data: JSON.stringify(value)}); await settle();
     },
     frame,
+    async advance(ms) { advanceTimers(ms); await settle(); },
     async tick(ms = 1500) {
-      now += ms;
-      for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+      advanceTimers(ms);
       interval?.(); await settle();
     },
     async track() {
@@ -1186,11 +1200,8 @@ test('focused avatar stays visible and identity Escape takes priority over backg
   assert.equal(key('p'), undefined, 'an unavailable shortcut leaves the key alone');
 });
 
-const whepReader = fs.readFileSync('Sources/SetbeamApp/Resources/reader.js', 'utf8');
-
-function whep() {
-  const requests = [], peers = [], errors = [], tracks = [], timers = new Map();
-  let now = 0;
+function whepTransport() {
+  const requests = [], peers = [];
   const sdp = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 96 97 98\r\na=rtpmap:96 pcma/8000/2\r\na=rtpmap:97 multiopus/48000/6\r\na=rtpmap:98 L16/48000/2\r\n';
   class Peer {
     constructor() { peers.push(this); this.closed = false; this.answers = 0; this.transceivers = []; }
@@ -1200,11 +1211,10 @@ function whep() {
     async createOffer() { return {sdp}; }
     async setLocalDescription() {}
     async setRemoteDescription() { this.answers++; }
+    async getStats() { return new Map(); }
   }
   const context = {
-    window: {}, AbortController, URL, btoa, RTCSessionDescription: class {}, RTCPeerConnection: Peer,
-    setTimeout(fn, delay) { const key = {}; timers.set(key, {fn, at: now + delay}); return key; },
-    clearTimeout(key) { timers.delete(key); },
+    URL, btoa, RTCSessionDescription: class {}, RTCPeerConnection: Peer,
     fetch(url, options) {
       return new Promise((resolve, reject) => {
         const request = {url, ...options, resolve, reject};
@@ -1215,26 +1225,96 @@ function whep() {
       });
     },
   };
+  return {
+    context, requests, peers,
+    get offers() { return requests.filter(request => request.method === 'POST'); },
+    get deletes() { return requests.filter(request => request.method === 'DELETE'); },
+    answer(request, id, body = async () => 'v=0\r\n') {
+      request.resolve({status: 201, headers: {get: () => '/live/whep/' + id}, text: body});
+    },
+  };
+}
+
+function whep() {
+  const transport = whepTransport();
+  const errors = [], tracks = [], timers = new Map();
+  let now = 0;
+  const context = {
+    ...transport.context, window: {}, AbortController,
+    setTimeout(fn, delay) { const key = {}; timers.set(key, {fn, at: now + delay}); return key; },
+    clearTimeout(key) { timers.delete(key); },
+  };
   vm.runInNewContext(whepReader, context);
   const reader = new context.window.MediaMTXWebRTCReader({
     url: 'http://localhost/live/whep', user: 'guest', pass: 'synthetic',
     onError: error => errors.push(error), onTrack: track => tracks.push(track),
   });
   const settle = async () => { for (let n = 0; n < 48; n++) await Promise.resolve(); };
-  return {
-    reader, requests, peers, errors, tracks, settle,
-    get offers() { return requests.filter(request => request.method === 'POST'); },
-    get deletes() { return requests.filter(request => request.method === 'DELETE'); },
-    answer(request, id, body = async () => 'v=0\r\n') {
-      request.resolve({status: 201, headers: {get: () => '/live/whep/' + id}, text: body});
-    },
+  return Object.assign(transport, {
+    reader, errors, tracks, settle,
     async advance(ms) {
       now += ms;
       for (const [key, timer] of [...timers]) if (timer.at <= now && timers.delete(key)) timer.fn();
       await settle();
     }
-  };
+  });
 }
+
+test('the viewer gives a WHEP retry its own first-picture watchdog window', async t => {
+  const w = whepTransport(), b = browser({whep: w}); await b.settle();
+  const [originalOffer] = w.offers, originalPeer = w.peers.at(-1);
+  for (let tick = 0; tick < 5; tick++) await b.tick();
+  await b.advance(500); // Negotiation expires at 8 s.
+  assert.equal(originalPeer.closed, true);
+  await b.tick(1000);
+  assert.equal(w.offers.length, 1, 'the reader observes its retry pause');
+  await b.advance(1000); // The retry starts at 10 s, before the next viewer tick.
+  const retryPeer = w.peers.at(-1), retryOffer = w.offers[1];
+  assert.ok(retryOffer);
+  await b.tick(500);
+  t.diagnostic(`At 10.5 s: ${w.offers.length} offers, 0.5 s old retry closed=${retryPeer.closed}`);
+  assert.equal(retryPeer.closed, false, 'the previous attempt\'s age must not retire the retry');
+
+  w.answer(originalOffer, 'late'); await b.settle();
+  assert.deepEqual(w.deletes.map(request => request.url), ['http://localhost/live/whep/late']);
+  assert.equal(originalPeer.answers, 0);
+  w.answer(retryOffer, 'retry'); await b.settle();
+  assert.equal(retryPeer.answers, 1);
+
+  for (let tick = 0; tick < 6; tick++) await b.tick();
+  assert.equal(retryPeer.closed, false, 'the retry is 9.5 s old and can still deliver a picture');
+  retryPeer.ontrack({streams: [b.stream], track: b.videoTrack}); await b.settle();
+  b.frame();
+  assert.equal(b.el('state').textContent, 'Live feed');
+  assert.equal(w.offers.length, 2);
+  t.diagnostic(`At 19.5 s: ${w.offers.length} offers, viewer shows ${b.el('state').textContent}`);
+});
+
+test('the viewer respects WHEP backoff and replaces a retry that never decodes', async () => {
+  const w = whepTransport(), b = browser({whep: w}); await b.settle();
+  const originalPeer = w.peers.at(-1);
+  w.answer(w.offers[0], 'original'); await b.settle();
+  originalPeer.ontrack({streams: [b.stream], track: b.videoTrack}); await b.settle();
+  b.frame();
+  for (let tick = 0; tick < 8; tick++) { await b.tick(); b.frame(); }
+  assert.equal(b.el('state').textContent, 'Live feed');
+  originalPeer.connectionState = 'failed'; originalPeer.onconnectionstatechange();
+  assert.equal(b.el('state').textContent, 'Reconnecting');
+
+  await b.tick();
+  assert.equal(w.offers.length, 1, 'the viewer must wait through the reader\'s backoff');
+  await b.advance(500);
+  const retryPeer = w.peers.at(-1);
+  w.answer(w.offers[1], 'retry'); await b.settle();
+  retryPeer.ontrack({streams: [b.stream], track: b.videoTrack}); await b.settle();
+  await b.tick(1000);
+  for (let tick = 0; tick < 6; tick++) await b.tick();
+  assert.equal(retryPeer.closed, false, 'the 10 s first-picture window is still open');
+  await b.tick();
+  assert.equal(retryPeer.closed, true, 'no decoded picture after the deadline must replace the peer');
+  assert.equal(w.offers.length, 3);
+  assert.deepEqual(w.deletes.map(request => request.url), ['http://localhost/live/whep/original', 'http://localhost/live/whep/retry']);
+});
 
 test('WHEP close deletes its session once with read credentials and cancels PATCH', async () => {
   const w = whep(); await w.settle();
