@@ -1,5 +1,176 @@
 # Setbeam status
 
+## Steady-state work and source recovery, 2026-11-29
+
+This round starts at `3b0ef5f`. The viewer gateway uses one monotonic
+timer for HTTP request deadlines, SSE write deadlines, and pointer
+WebSocket hello, silence, and write deadlines. Ordinary completion does
+not scan the connection table. The next deadline is resolved when the
+timer fires. State keepalives, pointer pongs, and slow-send coalescing
+retain their existing cadence and behavior.
+
+Across four paired 12.4-second loopback runs with 16 SSE streams and 107
+staggered HTTP requests, maintenance callbacks went from 39 to two.
+All requests and all 16 SSE keepalives arrived in both arms. With one
+unfinished request, callbacks went from 42 to three and the socket
+closed in 6.01 seconds, down from 6.10 seconds. Total gateway CPU stayed
+within run-to-run variation. In three paired idle tests with 16 admitted
+pointer WebSockets, callbacks went from 12 to two. All 32 pongs arrived
+in each arm. A separate socket that never sent a hello closed in 3.01
+seconds, down from 3.20. The focused Swift suite covered blocked sends,
+SSE fallback, authentication, listener replacement, admission and
+pointer clearing.
+
+Network inventory uses one SystemConfiguration classification snapshot
+for the sort. Six alternating pairs, with 61 sweeps per arm in each pair,
+cut median CPU from 3.22 to 1.99 ms per scan and median elapsed time
+from 4.19 to 3.01 ms. The p95 elapsed time varied and did not improve.
+All 30 comparison pairs matched order, addresses, subnets, routers, and
+Wi-Fi identities on the two-interface Mac. The warm camera and display
+inventory was much smaller at 0.041 ms median elapsed time.
+
+The source watchdog waits for the MediaMTX upstream path before
+relaunching an exited RTSP or incoming-stream relay. Initial launches,
+configuration retries, and timeout handling for an already running
+publisher still use the existing path. Across three paired incoming RTMP
+fixtures with 8, 13, and 22 seconds of initial sender absence, the
+baseline launched 3, 4, and 5 extra FFmpeg processes. The updated arm
+launched zero during each absence. Median time from the sender launch to
+private video and Opus readiness fell from 6.10 to 3.08 seconds. These
+tests measure process retries and relay readiness on loopback.
+
+With approval disabled, the viewer ledger skips its pending-record scan.
+Turning approval off already resolves those records. Approval-on expiry,
+declined short-address requests, and the normal viewing link retain the
+same admission rules.
+
+Android TV checks chat and pointer maintenance on the existing controller
+tick. It skips resaving a pending reply after the same sealed record has
+been durably committed and is still present. The first reply after a
+restart, storage failures, and changed admission still use normal writes.
+Unchanged polls leave the persisted eviction timestamp at the last
+successful write. Refusals stay protected from eviction.
+
+Three paired JVM runs measured a simulated hour in each state. Admitted
+playback scheduled 14,400 controller callbacks, down from 28,800. Waiting
+for approval went from 1,800 commits, 1,800 seals, and 1,800 opens to zero
+of each after the first durable write. The join polls, state polls, and
+heartbeats kept their cadence. The integrated debug APK passed 114 JVM
+tests, lint, assembly, and signature verification. These counts describe
+scheduled callbacks and storage operations, with no physical power
+measurement.
+
+Closed browser chat follows a share- and pass-scoped history version on
+admitted heartbeats. Opening or reconnecting refreshes immediately. A
+missing or stale hint gets a 15-second fallback. Four Chrome tabs per
+arm over three paired 20-second loopback windows made 48 idle history
+requests before and zero after. Combined chat and heartbeat HTTP headers
+and bodies fell from 126,800 to 87,880 bytes. Unread posts appeared on
+the next heartbeat within three seconds. The previous idle poll showed
+two of five matched posts earlier. Mixed-version, offline recovery,
+stored-pass reload, removal, and link rotation checks passed in Chrome.
+The integrated gateway replay with the packaged viewer assets also passed.
+It made zero idle history requests while the baseline made 16. Both arms
+made 28 heartbeats during the matched 20-second window.
+
+The DeskPad follow-up changed capture size in a generated ScreenCaptureKit
+window and kept the private and live paths running. At 4K, 1440p, and 1080p,
+the median CPU subtotal for the measured media processes was 11.2%, 12.7%,
+and 7.4% of one core. The subtotal excludes the browser, the native SwiftUI
+monitor, WindowServer, and GPU work. Median first viewer picture stayed near
+1.5 seconds. At a common inspection size, private 8-pixel text retained 55%
+and 46% of the 4K ink contrast at 1440p and 1080p. Two viewer-only resize
+controls kept the private 4K picture and used software decode, with the same
+process subtotal at 37.5–43.2% of one core. The app keeps its capture size.
+
+The cross-process IOSurface preview proof keeps audio and video timing on
+the existing framed pipe and sends IOSurface rights for compatible hardware
+frames. Five paired 4K30 runs reduced combined helper and Swift CPU from
+647 to 221 ms across six seconds. The 1080p60 runs went from 528 to 352 ms.
+First-publication ranges overlapped. At 4K, the raw arm copied 4.48 GB of
+video in userspace and the prototype passed surfaces without those copies.
+Frame bytes, range, aspect, and PCM matched. Two visible preview layers
+accepted the same 180-frame stream. With slow consumers, eight leased
+surfaces bounded the proof and PCM continued. One common surface budget
+across helper replacement and compatibility fallback still need
+production qualification.
+
+The scratch proof also ran through the ad-hoc signed supervisor copied
+from the package. It verified the child's parent, process group, and
+kernel audit identity, then accepted only that sender. File fixtures
+passed frame and PCM parity, format change, stale descriptors, and
+abrupt exit. In two alternating pairs on live 4K30 loopback RTSP, raw
+and IOSurface arms published all 198–199 received video frames and
+scheduled advancing PCM. Median combined proof-process CPU fell from
+1,488 to 469 ms over the seven-second runs. The median first publication
+was 453 ms in both arms. The framed picture payload fell from 2.46 GB
+to about 3.2 KB. The extra tests are under
+`build/iosurface-supervisor-proof/` and use generated input. They do
+not enable the transport in the developer package.
+
+The previous guarded external RTSP decoder trial hit a duplicate HEVC DTS.
+In three matched paced loopback trials, both decoder paths rounded distinct
+picture timestamps to the same 24 fps encoder tick. The software muxer
+corrected 25 duplicate timestamps by one tick, while strict hardware
+decode exited on the first collision. Commit `f75852f` keeps the filter's
+90 kHz time base on the existing opt-in path. All three trials published
+with strictly increasing DTS and no corrections. H.264 and HEVC B-frame
+fixtures produced ordered pictures and continuous decoded stereo PCM.
+Chromium presented advancing WHEP video. A codec-tag change triggered the
+existing software fallback and a fresh reader played on the same link.
+Browser reconnection across that change and physical inputs remain open.
+
+Two AVFoundation capture prototypes used generated NV12 and audio. Moving
+the packet copy outside the capture lock cut 4K30 audio callback p99 from
+204 to 7 µs, with no consistent total CPU change. Retaining eligible
+planes cut median FFmpeg CPU from 264 to 205 ms. The retained-plane trial
+fell back to copying when its bounded pool filled. Both prototypes matched
+720 decoded 4K frames and preserved the tested packet timing and audio.
+Physical capture pool capacity and live A/V delay remain unverified.
+
+The outgoing thumbnail reader used a median 2.90% of one core at 4K30
+with Chat and Sharing details closed. Resize accounted for 1.28% of a
+core. A demand-only experiment removed the hidden reader and made the
+LIVE indicator return to checking. In one paired accessibility check,
+Chat capture readiness moved from 0.50 to 1.18 seconds after reopening.
+The package keeps continuous confirmation and the existing capture path.
+
+For Mac screen and window sources, a direct local picture from the encoder
+handoff avoids the private RTSP reader and decoder. In paired generated 4K30
+trials it saved 12.2 points of one core across the app and local helper using
+a bounded app-owned copy. Borrowing the capture surface saved 14.7 points,
+but renderer retention could exhaust the simulated capture pool. The copy
+allowed all 60 producer acquisitions in that pressure test. The proof kept
+both private and audience encodes, preserved framing and presenter pixels,
+and checked that a raw frame could not establish relay readiness after
+publisher loss. The raw capture and existing decode disagreed on matrix tags.
+The bounded copy could normalize to the existing display metadata. Actual
+ScreenCaptureKit and renderer lifetimes still need qualification.
+
+At one and eight loopback viewers, pinned MediaMTX used 4.1% and 18.5% of
+one core, and transport grew from 8.64 to 69.26 Mbps. UDP sends accounted
+for 52% of sampled server CPU at eight viewers. In a separate paired
+eight-viewer comparison, shared H.264 packet templates reduced CPU from
+18.34% to 16.38% of one core and allocation volume from 463 to 279 MB per
+24 seconds. The single-viewer control changed little. The scratch server
+matched 50,414 RTP packets. Loopback pacing showed no loss advantage and
+one paced run dropped 30 frames at presentation. The package retains the
+pinned release.
+
+The combined checkout at `dc2daf1` passed `scripts/check.sh` against the
+signed developer package. It ran 408 XCTest cases with two opt-in skips,
+39 Python tests, 90 Node checks, the preview bridge integration, and all
+ten media probes. The final large-keyframe probe decoded 517 frames in
+seven seconds with zero decoder errors. The extracted Mac ZIP passed
+strict signature, provenance, and linkage checks. The receiver's 122
+Python harness tests passed in addition to the JVM and APK checks above.
+These packages contain the gateway, recovery, chat, network inventory,
+and TV changes from this round. The media prototypes are separate.
+Austin Deliveries verified both packages under Setbeam / Steady-State
+Efficiency.
+
+Local reproduction files are under `build/logs/steady-state-efficiency/`.
+
 ## Screen copies, audio scheduling, and viewer load, 2026-11-29
 
 This round starts at `e49842b`. ScreenEncoder writes Annex B prefixes in one
