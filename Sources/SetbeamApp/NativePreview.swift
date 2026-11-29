@@ -200,6 +200,7 @@ struct PreviewPlaybackStats {
 /// The pipe reader only parses and places data in bounded inboxes. Native audio
 /// startup has its own queue, so a slow output device cannot block picture delivery.
 private final class PreviewPlayback: @unchecked Sendable {
+    private static let audioLeadTime = 0.25
     private let parser = PreviewPacketParser()
     private let pipeLock = NSLock()
     // The pipe lock covers this value until the parser delivers the complete packet.
@@ -209,6 +210,7 @@ private final class PreviewPlayback: @unchecked Sendable {
     private var stats = PreviewPlaybackStats()
     private var stopped = false, muted: Bool, audioBusy = false
     private var audioAppliedEpoch: UInt64?
+    private var nextAudioStatusCheck = DispatchTime.now()
     private var readyPicture: (image: PreviewPicture, pts: Double, width: Int, height: Int)?
     private var deferredFrame: PreviewPacket?
     // One handoff stays pending across the main callback and any deferred copy.
@@ -356,8 +358,14 @@ private final class PreviewPlayback: @unchecked Sendable {
             timer.schedule(deadline: .now() + delay, leeway: .milliseconds(1))
         }
         let shouldAudio = audioEnabled && !audioBusy &&
-            (audioAppliedEpoch != inbox.audioEpoch || anchor != nil && !muted)
-        if shouldAudio { audioBusy = true }
+            (audioAppliedEpoch != inbox.audioEpoch || anchor != nil && !muted &&
+                ((inbox.audio.first?.seconds ?? .infinity) <= now + Self.audioLeadTime ||
+                    DispatchTime.now() >= nextAudioStatusCheck))
+        if shouldAudio {
+            audioBusy = true
+            // The renderer can change status even when it has no PCM to enqueue.
+            nextAudioStatusCheck = .now() + .milliseconds(250)
+        }
         lock.unlock()
         if shouldAudio { audioQueue.async { [weak self] in self?.renderAudio() } }
         if let frame { copyForDelivery(frame, preferDeferred: true) }
@@ -463,7 +471,7 @@ private final class PreviewPlayback: @unchecked Sendable {
             lock.lock()
             let now = playbackTime()
             let offer = !stopped && epoch == inbox.audioEpoch
-                ? inbox.offerAudio(through: now + 0.25, staleBefore: now - 0.04) : nil
+                ? inbox.offerAudio(through: now + Self.audioLeadTime, staleBefore: now - 0.04) : nil
             lock.unlock()
             guard let offer else { break }
             let buffer = makeAudioBuffer(offer.packet)

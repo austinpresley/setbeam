@@ -128,7 +128,9 @@ a cross-display drag.
 
 Video and the AVSampleBufferRenderSynchronizer use the same media-to-host
 clock anchor. A muted preview wakes for incoming pictures and presentation
-deadlines. Unmuting restores the repeating scheduler that feeds audio. If
+deadlines. Unmuting restores the repeating scheduler. It posts audio work
+when PCM reaches the scheduling window, the audio queue needs a reset, or
+the renderer needs a status check. If
 muting changes the audio queue while a renderer call is in flight, that call's
 completion wakes the scheduler to finish the flush. Bounded queues favor
 current playback. When the clock falls
@@ -294,6 +296,9 @@ ScreenCaptureKit idle events retain the last picture. A complete frame can also 
 
 VideoToolbox encodes H.264 without B frames, at least 40 Mbps, scaling the bitrate with pixel count and cadence. Moving screen video gets a keyframe about once per second. A 1.65-second duration limit during adaptive capture gives VideoToolbox room for predicted frames between still refreshes. ScreenEncoder keeps every picture within 6 MiB, below the 8 MiB that VideoPipeWriter and MediaMTX each accept. VideoToolbox's data-rate limits do not bound a single keyframe, and after one oversized keyframe it stopped emitting keyframes. An oversized picture is therefore withheld with the pictures that depend on it, and the encoder restarts with a minimum QP six steps higher; the restart begins with a keyframe. The floor steps back down when a keyframe is at most half the limit. Each restart is recorded as `screen.encoder`. Ordinary screens never reach the limit and keep the unrestricted encode. The screen publisher copies this monitoring-quality video to local like other received encodings, and browsers receive the audience output's own bounded encode. An Annex B pipe feeds the existing bundled FFmpeg H.264 demuxer. The pipe carries no timestamps, so FFmpeg stamps each frame on arrival. VideoToolbox uses a monotonic clock for keyframe spacing across both sparse and moving periods. ManagedChild accepts an explicit stdin handle while retaining its existing process group and supervisor. VideoPipeWriter drains nonblocking writes on pipe writability, independently of capture ticks, and cancels idle notifications. Its 8 MiB pending limit bounds backpressure. A write offset tracks consumed bytes; an emptied buffer is released, and an append copies only a partially drained tail into fresh storage. Data.removeFirst must not be used here: it retains the consumed allocation, so repeated append/drain cycles can retain all encoded bytes sent during a shoot even while the pending count is zero. A broken pipe or an overflow closes capture output and enters existing recovery. Low-rate demuxing and native decoding allow a two-second picture-analysis window and skip the FPS/initial-DTS probes that can otherwise require dozens of frames when timing metadata is missing. Native freshness permits three frame intervals at 1 fps, bounded to six seconds. No new executable or external runtime dependency is required. Native monitoring, floating preview, sharing, Hold and Stop all continue to consume the single local relay.
 
+ScreenEncoder copies the CoreMedia access unit into its owned output and
+rewrites the four-byte NAL prefixes there, including when CoreMedia divides
+the sample across blocks. An empty writer reuses that access unit's storage.
 After 67 ms of continuous pipe pressure, screen capture holds new raw encoder
 submissions and retains the latest input picture. Encodes already in flight
 can still append, and the writer drains every queued byte in order. A full
