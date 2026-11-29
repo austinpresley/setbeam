@@ -311,7 +311,7 @@ final class PresenceChannelTests: XCTestCase {
         _ = await b.first { !self.items($0).isEmpty }
         // Hold B's channel as if its previous send had not finished, then keep moving.
         let slow = try XCTUnwrap(host.lock.withLock { host.presenceClients.values.first { $0.number == numberB } })
-        host.lock.withLock { slow.sending = true; slow.sendStartedAt = Date() }
+        host.lock.withLock { slow.sending = true; slow.sendDeadline = .now() + 5 }
         for step in 1...20 {
             try await a.send(["t": "move", "x": Double(step) / 40, "y": 0.5, "r": 1])
             try await Task.sleep(nanoseconds: 40_000_000)
@@ -324,9 +324,16 @@ final class PresenceChannelTests: XCTestCase {
         let extra = await b.receive(timeout: 0.3)
         XCTAssertNil(extra, "Nothing older was queued behind it")
         // A receiver whose send never completes is closed rather than buffered.
-        host.lock.withLock { slow.sending = true; slow.sendStartedAt = Date().addingTimeInterval(-10) }
-        try await Task.sleep(nanoseconds: 1_300_000_000)
-        XCTAssertFalse(host.viewers.contains { $0.number == numberB && $0.pointing })
+        host.lock.withLock {
+            let deadline = DispatchTime.now() + .milliseconds(50)
+            slow.sending = true; slow.sendDeadline = deadline
+            host.scheduleMaintenanceLocked(for: deadline)
+        }
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            self.host.lock.withLock { !self.host.presenceClients.values.contains { $0 === slow } }
+        }, object: nil)
+        await fulfillment(of: [removed], timeout: 2)
+        XCTAssertTrue(host.lock.withLock { host.presenceClients.values.contains { $0 !== slow && $0.number != nil } })
     }
 
     func testClearWhileSendSlotIsOccupiedFollowsOnlyAQueuedNonemptySnapshot() async throws {
@@ -347,7 +354,7 @@ final class PresenceChannelTests: XCTestCase {
                 self.host.lock.withLock { !slow.sending }
             }, object: nil)
             await fulfillment(of: [available], timeout: 2)
-            host.lock.withLock { slow.sending = true; slow.sendStartedAt = Date() }
+            host.lock.withLock { slow.sending = true; slow.sendDeadline = .now() + 5 }
 
             let moved = expectation(description: "Move observed while the send slot is occupied")
             let cleared = expectation(description: "Clear observed while the send slot is occupied")

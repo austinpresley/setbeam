@@ -91,7 +91,6 @@ public final class ViewerGateway: @unchecked Sendable {
     /// Open presence channels, at most one per participant once identified.
     var presenceClients: [ObjectIdentifier: PresenceClient] = [:]
     var presenceFlushScheduled = false
-    var presenceMaintenanceScheduled = false
     var presenceExpiry: DispatchWorkItem?
     var notifiedPointers: [SharedPointer] = []
     var notifiedAt = Date.distantPast
@@ -111,7 +110,8 @@ public final class ViewerGateway: @unchecked Sendable {
     }
     private var requests: [ObjectIdentifier: Request] = [:]
     var ordinaryConnectionCount: Int { lock.withLock { requests.count } }
-    private var maintenanceScheduled = false
+    private var maintenanceTimer: DispatchSourceTimer?
+    private var maintenanceDeadline: DispatchTime?
     private let maxRequests: Int
     private let streamSendTimeout: TimeInterval
     private var generation = UUID()
@@ -423,6 +423,8 @@ public final class ViewerGateway: @unchecked Sendable {
         let hadPresence = !presenceClients.isEmpty
         let closed = requests.values.map(\.connection) + streams.values.map(\.connection) + presenceClients.values.map(\.connection)
         requests.removeAll(); streams.removeAll(); presenceClients.removeAll()
+        maintenanceDeadline = nil
+        maintenanceTimer?.schedule(deadline: .distantFuture)
         if session != nil { sequence += 1 }
         presence.removeAll(revision: session?.revision ?? 0)
         if hadPresence { schedulePresenceFlushLocked() }
@@ -432,8 +434,9 @@ public final class ViewerGateway: @unchecked Sendable {
     private func accept(_ connection: NWConnection, generation current: UUID, attempt: UUID) {
         let accepted = lock.withLock {
             guard generation == current, listenerAttempt == attempt, running, requests.count < maxRequests else { return false }
-            requests[ObjectIdentifier(connection)] = Request(connection: connection, deadline: .now() + requestTimeout)
-            scheduleMaintenanceLocked()
+            let deadline = DispatchTime.now() + requestTimeout
+            requests[ObjectIdentifier(connection)] = Request(connection: connection, deadline: deadline)
+            scheduleMaintenanceLocked(for: deadline)
             return true
         }
         guard accepted else { connection.cancel(); return }
@@ -460,26 +463,55 @@ public final class ViewerGateway: @unchecked Sendable {
         connection.cancel()
     }
 
-    private func scheduleMaintenanceLocked() {
-        guard !maintenanceScheduled else { return }
-        maintenanceScheduled = true
-        queue.asyncAfter(deadline: .now() + min(0.25, requestTimeout, streamSendTimeout)) { [weak self] in
-            guard let self else { return }
-            self.lock.withLock {
-                self.maintenanceScheduled = false
-                let now = DispatchTime.now()
-                for (id, request) in self.requests where request.deadline <= now {
-                    self.requests.removeValue(forKey: id)
-                    request.connection.cancel()
-                }
-                for (id, stream) in self.streams where stream.deadline.map({ $0 <= now }) == true {
-                    self.streams.removeValue(forKey: id)
-                    stream.connection.cancel()
-                }
-                if !self.requests.isEmpty || self.streams.values.contains(where: { $0.deadline != nil }) {
-                    self.scheduleMaintenanceLocked()
-                }
+    /// Keep the earliest known deadline even if that socket finishes. The timer
+    /// can recompute once when it fires, so fast completions never scan the table.
+    func scheduleMaintenanceLocked(for deadline: DispatchTime) {
+        if let maintenanceDeadline, maintenanceDeadline <= deadline { return }
+        maintenanceDeadline = deadline
+        if let maintenanceTimer {
+            maintenanceTimer.schedule(deadline: deadline)
+        } else {
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.setEventHandler { [weak self] in self?.maintainConnections() }
+            timer.schedule(deadline: deadline)
+            maintenanceTimer = timer
+            timer.activate()
+        }
+    }
+
+    private func maintainConnections() {
+        lock.withLock {
+            guard let deadline = maintenanceDeadline else { return }
+            let now = DispatchTime.now()
+            if now < deadline {
+                maintenanceTimer?.schedule(deadline: deadline)
+                return
             }
+            maintenanceDeadline = nil
+            var next: DispatchTime = .distantFuture
+            for (id, request) in requests {
+                if request.deadline <= now {
+                    requests.removeValue(forKey: id)
+                    request.connection.cancel()
+                } else { next = min(next, request.deadline) }
+            }
+            for (id, stream) in streams {
+                guard let deadline = stream.deadline else { continue }
+                if deadline <= now {
+                    streams.removeValue(forKey: id)
+                    stream.connection.cancel()
+                } else { next = min(next, deadline) }
+            }
+            for (id, client) in presenceClients {
+                let deadline = client.deadline
+                if deadline <= now {
+                    if let number = client.number { presence.leave(number) }
+                    presenceClients.removeValue(forKey: id)
+                    client.connection.cancel()
+                    schedulePresenceFlushLocked()
+                } else { next = min(next, deadline) }
+            }
+            if next != .distantFuture { scheduleMaintenanceLocked(for: next) }
         }
     }
 
@@ -727,9 +759,10 @@ public final class ViewerGateway: @unchecked Sendable {
     }
 
     private func pushLocked(_ data: Data, to stream: ViewerStateStream) {
-        stream.deadline = .now() + streamSendTimeout
+        let deadline = DispatchTime.now() + streamSendTimeout
+        stream.deadline = deadline
         stream.dirty = false
-        scheduleMaintenanceLocked()
+        scheduleMaintenanceLocked(for: deadline)
         stream.connection.send(content: data, completion: .contentProcessed { [weak self] error in
             self?.stateSent(stream, error: error)
         })
@@ -780,6 +813,7 @@ public final class ViewerGateway: @unchecked Sendable {
     }
 
     deinit {
+        maintenanceTimer?.cancel()
         requests.values.forEach { $0.connection.cancel() }
         streams.values.forEach { $0.connection.cancel() }
         presenceClients.values.forEach { $0.connection.cancel() }

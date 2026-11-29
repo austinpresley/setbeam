@@ -267,7 +267,7 @@ final class ViewerGatewayTests: XCTestCase {
     }
 
     func testStateStreamCoalescesWhileSendingAndClosesAtTheDeadline() async throws {
-        let host = ViewerGateway(assets: [:], retryDelay: 0.05, keepaliveInterval: 0.1) { try NWListener(using: $0, on: $1) }
+        let host = ViewerGateway(assets: [:], retryDelay: 0.05) { try NWListener(using: $0, on: $1) }
         let token = UUID().uuidString
         host.update(session(token: token))
         let port = try await host.start(address: "127.0.0.1")
@@ -291,8 +291,15 @@ final class ViewerGatewayTests: XCTestCase {
         XCTAssertEqual(latest?["approval"] as? Bool, true)
         XCTAssertEqual(latest?["sequence"] as? Int, initialSequence + 18)
         try await waitUntil { host.lock.withLock { sender.deadline == nil } }
-        host.lock.withLock { sender.deadline = .now() - 1 }
+        host.lock.withLock {
+            // Simulate a stuck send with a deadline earlier than the last completed send.
+            let deadline = DispatchTime.now() + .milliseconds(50)
+            sender.deadline = deadline
+            host.scheduleMaintenanceLocked(for: deadline)
+        }
         try await waitUntil { host.lock.withLock { host.streams.isEmpty } }
+        let closed = try await stream.next()
+        XCTAssertNil(closed)
     }
 
     func testBindingReplacementClosesOldStreamsAndKeepsTheShare() async throws {

@@ -4,22 +4,31 @@ import Network
 /// One browser's presence WebSocket. Mutable fields are guarded by the gateway lock.
 final class PresenceClient: @unchecked Sendable {
     let connection: NWConnection
-    let opened: Date
+    let helloDeadline: DispatchTime
     var number: Int?
     var pass: String?
     var buffer = Data()
     var sending = false, dirty = false
-    var sendStartedAt: Date?
+    var sendDeadline: DispatchTime?
     /// Revision of the last queued snapshot if it was empty. A nonempty send clears this.
     var lastEmptyRevision: Int?
     var closing = false
     var repliesInFlight = 0
-    var repliesStartedAt: Date?
-    var lastHeard: Date
+    var repliesDeadline: DispatchTime?
+    var silenceDeadline: DispatchTime
     var frames = 0
     var framesSince: Date
     init(connection: NWConnection, now: Date) {
-        self.connection = connection; opened = now; lastHeard = now; framesSince = now
+        self.connection = connection; framesSince = now
+        let opened = DispatchTime.now()
+        helloDeadline = opened + ViewerGateway.presenceHelloDeadline
+        silenceDeadline = opened + ViewerGateway.presenceSilence
+    }
+
+    var deadline: DispatchTime {
+        // A final reply has its own timeout after the participant has left.
+        let hello = number == nil && !closing ? helloDeadline : .distantFuture
+        return min(hello, silenceDeadline, sendDeadline ?? .distantFuture, repliesDeadline ?? .distantFuture)
     }
 }
 
@@ -57,7 +66,6 @@ extension ViewerGateway {
         }
         guard accepted else { send(connection, code: 503, mime: "text/plain", body: Data()); return }
         if processPresence(client) { readPresence(client) }
-        schedulePresenceMaintenance()
     }
 
     private func readPresence(_ client: PresenceClient) {
@@ -88,9 +96,9 @@ extension ViewerGateway {
             let frames: [WebSocketFrame]
             do { frames = try WebSocketFrame.parse(&client.buffer, maxPayload: Self.presenceFrameLimit) }
             catch { return [.close(WebSocketFrame.encode(opcode: 0x8, payload: Data([0x03, 0xEA])))] }
+            if !frames.isEmpty { client.silenceDeadline = .now() + Self.presenceSilence }
             var replies: [PresenceReply] = []
             for frame in frames {
-                client.lastHeard = now
                 if now.timeIntervalSince(client.framesSince) >= 1 { client.framesSince = now; client.frames = 0 }
                 client.frames += 1
                 guard client.frames <= Self.presenceFramesPerSecond else { return replies + [.close(nil)] }
@@ -167,7 +175,10 @@ extension ViewerGateway {
     private func sendPresenceReplyLocked(_ data: Data, to client: PresenceClient, final: Bool = false) -> Bool {
         guard presenceClients[ObjectIdentifier(client.connection)] === client,
               client.repliesInFlight < Self.maxPresenceReplies else { return false }
-        if client.repliesInFlight == 0 { client.repliesStartedAt = Date() }
+        if client.repliesInFlight == 0 {
+            client.repliesDeadline = .now() + Self.presenceSendDeadline
+            scheduleMaintenanceLocked(for: client.deadline)
+        }
         client.repliesInFlight += 1
         client.connection.send(content: data, contentContext: final ? .finalMessage : .defaultMessage, isComplete: true,
                                completion: .contentProcessed { [weak self] error in
@@ -175,7 +186,7 @@ extension ViewerGateway {
             if final || error != nil { self.closePresence(client.connection); return }
             self.lock.withLock {
                 client.repliesInFlight -= 1
-                if client.repliesInFlight == 0 { client.repliesStartedAt = nil }
+                if client.repliesInFlight == 0 { client.repliesDeadline = nil }
             }
         })
         return true
@@ -228,6 +239,7 @@ extension ViewerGateway {
             let revision = presence.revision
             var frames = PointerSnapshotFrames(revision: revision, pointers: pointers)
             var sends: [(PresenceClient, Data)] = []
+            let sendDeadline = DispatchTime.now() + Self.presenceSendDeadline
             for client in presenceClients.values {
                 guard let number = client.number else { continue }
                 let isEmpty = pointers.isEmpty || (pointers.count == 1 && pointers[0].number == number)
@@ -235,10 +247,11 @@ extension ViewerGateway {
                 // Leave pending work intact until the send completion rechecks current state.
                 if isEmpty, client.lastEmptyRevision == revision { continue }
                 if client.sending { client.dirty = true; continue }
-                client.sending = true; client.sendStartedAt = now
+                client.sending = true; client.sendDeadline = sendDeadline
                 client.lastEmptyRevision = isEmpty ? revision : nil
                 sends.append((client, isEmpty ? frames.empty : frames.frame(excluding: number)))
             }
+            if !sends.isEmpty { scheduleMaintenanceLocked(for: sendDeadline) }
             let changed = !Self.samePointers(pointers, at: now, notifiedPointers, at: notifiedAt)
             if changed { notifiedPointers = pointers; notifiedAt = now }
             return (sends, changed ? pointerObserver : nil, pointers, presence.nextExpiry(now: now))
@@ -257,35 +270,11 @@ extension ViewerGateway {
     func presenceSent(_ client: PresenceClient, error: NWError?) {
         guard error == nil else { closePresence(client.connection); return }
         let again = lock.withLock { () -> Bool in
-            client.sending = false; client.sendStartedAt = nil
+            client.sending = false; client.sendDeadline = nil
             let dirty = client.dirty; client.dirty = false
             return dirty
         }
         if again { schedulePresenceFlush() }
-    }
-
-    /// Closes unidentified, silent, or stuck channels without waiting for the browser.
-    func schedulePresenceMaintenance() {
-        let schedule = lock.withLock { () -> Bool in
-            guard !presenceMaintenanceScheduled, !presenceClients.isEmpty else { return false }
-            presenceMaintenanceScheduled = true; return true
-        }
-        guard schedule else { return }
-        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self else { return }
-            let now = Date()
-            let stale = self.lock.withLock { () -> [NWConnection] in
-                self.presenceMaintenanceScheduled = false
-                return self.presenceClients.values.filter { client in
-                    (client.number == nil && now.timeIntervalSince(client.opened) > Self.presenceHelloDeadline) ||
-                    now.timeIntervalSince(client.lastHeard) > Self.presenceSilence ||
-                    client.sendStartedAt.map { now.timeIntervalSince($0) > Self.presenceSendDeadline } == true ||
-                    client.repliesStartedAt.map { now.timeIntervalSince($0) > Self.presenceSendDeadline } == true
-                }.map(\.connection)
-            }
-            stale.forEach { self.closePresence($0) }
-            self.schedulePresenceMaintenance()
-        }
     }
 
     static func finite(_ value: Any?) -> Double? {
