@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Combine
 import SetbeamCore
+import SetbeamPreviewIPC
 
 /// One local picture feed serves the main and floating windows.
 @MainActor final class NativePreview: ObservableObject {
@@ -10,10 +11,12 @@ import SetbeamCore
     var pictures: AnyPublisher<PreviewPicture?, Never> { frames.eraseToAnyPublisher() }
     var picture: PreviewPicture? { frames.value }
     private var decoder: ManagedChild?
+    private var surfaceTransport: PreviewSurfaceTransport?
     private let retirementQueue = DispatchQueue(label: "app.setbeam.preview-retirement")
     private var playback: PreviewPlayback?
     private var url: String?
     private var softwareFallbackURL: String?
+    private var surfaceFallbackURL: String?
     private var directory: URL?
     // Observe this separately from the publisher revision. An automatic restart can
     // replace the decoder while the publisher and viewer link are still the same.
@@ -40,6 +43,7 @@ import SetbeamCore
     }
     var onPlaybackState: ((Bool, String?) -> Void)?
     var onSoundUnavailable: ((String) -> Void)?
+    var decoderProcessID: pid_t { decoder?.processID ?? 0 }
     var diagnostics: PreviewPlaybackStats { playback?.snapshot() ?? directScreen?.stats ?? PreviewPlaybackStats() }
     var muted = true {
         didSet {
@@ -57,6 +61,7 @@ import SetbeamCore
 
     func startRelay(url: String) throws {
         if softwareFallbackURL != url { softwareFallbackURL = nil }
+        if surfaceFallbackURL != url { surfaceFallbackURL = nil }
         let run = FileManager.default.temporaryDirectory.appendingPathComponent("Setbeam-preview-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         directory = run; self.url = url
@@ -85,26 +90,54 @@ import SetbeamCore
 
     private func startDecoder(url: String, directory: URL) throws {
         decoderGeneration = nil
-        playback?.stop(); decoder?.stop(timeout: 0); decoder = nil
+        playback?.stop(); playback = nil
+        decoder?.stop(timeout: 0); decoder = nil
+        surfaceTransport?.close(); surfaceTransport = nil
         lastFrameAt = .distantPast; pictureGeneration = nil; decoderStartedAt = Date()
         soundRequestedAt = muted ? nil : Date(); soundFailureReported = false
         let current = UUID()
-        let output = PreviewPlayback(audioEnabled: audioEnabled, muted: muted, allocations: pictureAllocations) { [weak self] frame in
+        let onFrame: @MainActor @Sendable (PreviewPicture) -> Void = { [weak self] frame in
             guard let self, self.decoderGeneration == current else { return }
             self.pictureGeneration = current
             self.lastFrameAt = Date()
             self.setPicture(frame)
         }
-        playback = output
         var arguments = [url]
         if softwareFallbackURL != url { arguments.append("--videotoolbox") }
         if !audioEnabled { arguments.append("--silent") }
         if width > 0 { arguments += ["--width", String(width)] }
         if frameRate > 0 { arguments += ["--fps", String(frameRate)] }
-        do {
-            decoder = try ManagedChild(name: "Native playback", executable: tools.appendingPathComponent("setbeam-preview"),
-                arguments: arguments, directory: directory, onOutput: { output.consume($0) }, readLargeOutput: true)
-        } catch { output.stop(); playback = nil; throw error }
+
+        func launch(_ transport: PreviewSurfaceTransport?) throws {
+            let output = PreviewPlayback(audioEnabled: audioEnabled, muted: muted,
+                allocations: pictureAllocations, surfaceTransport: transport, onFrame: onFrame)
+            let options = transport.map { ["--iosurface", String($0.nonce)] } ?? []
+            do {
+                try transport?.grantAvailable()
+                decoder = try ManagedChild(name: "Native playback", executable: tools.appendingPathComponent("setbeam-preview"),
+                    arguments: arguments + options, directory: directory, onOutput: { output.consume($0) },
+                    standardInput: transport?.childControl, readLargeOutput: true, previewInbox: transport?.inbox ?? 0,
+                    onSpawn: { transport?.didSpawn($0) })
+            } catch {
+                output.stop()
+                transport?.close()
+                throw error
+            }
+            playback = output
+            surfaceTransport = transport
+        }
+
+        if ProcessInfo.processInfo.environment["SETBEAM_PREVIEW_IOSURFACE"] == "1",
+           surfaceFallbackURL != url, softwareFallbackURL != url {
+            do { try launch(PreviewSurfaceTransport(allocations: pictureAllocations)) }
+            catch {
+                surfaceFallbackURL = url
+                SessionLog.shared.record("native.playback.raw-preview-retry")
+                try launch(nil)
+            }
+        } else {
+            try launch(nil)
+        }
         decoderGeneration = current
     }
     /// Upstream availability is an observation. Decoder recovery runs on our own watchdog.
@@ -128,9 +161,12 @@ import SetbeamCore
             if let message { soundFailureReported = true; onSoundUnavailable?(message) }
         }
         writeTelemetry(stats: stats, playing: playing)
-        if sourceReady, (decoder?.isRunning != true || Date().timeIntervalSince(max(lastFrameAt, decoderStartedAt)) > 8 || stats.error != nil),
+        if sourceReady, (decoder?.isRunning != true || Date().timeIntervalSince(max(lastFrameAt, decoderStartedAt, stats.surfaceDemandAt)) > 8 || stats.error != nil),
            Date() >= nextRetry {
-            if let url, softwareFallbackURL != url {
+            if let url, surfaceTransport != nil, !stats.surfaceDisabled {
+                surfaceFallbackURL = url
+                SessionLog.shared.record("native.playback.raw-preview-retry")
+            } else if let url, softwareFallbackURL != url {
                 softwareFallbackURL = url
                 SessionLog.shared.record("native.playback.software-retry")
             }
@@ -148,7 +184,7 @@ import SetbeamCore
         let value: [String: Any] = ["visibleLayers": visibleLayers, "playing": playing, "ready": playing ? 4 : 0, "time": stats.presentedPTS,
             "frames": stats.publishedFrames, "publishedFrames": stats.publishedFrames, "decodedFrames": stats.decodedFrames,
             "renderer": direct ? "native-direct-screen-nv12" : "native-timestamped-nv12",
-            "decoderRunning": decoder?.isRunning ?? false, "muted": muted, "audioOpening": !muted && !stats.audioRendering,
+            "decoderRunning": decoder?.isRunning ?? false, "decoderProcessID": decoderProcessID, "muted": muted, "audioOpening": !muted && !stats.audioRendering,
             "audioSamplesScheduled": stats.audioSamplesScheduled, "audioRendering": stats.audioRendering,
             "audioClockPTS": stats.audioClockPTS, "lastScheduledAudioPTS": stats.audioPTS,
             "audioVideoClockShared": !direct, "videoPTS": stats.presentedPTS, "playbackClockPTS": stats.clockPTS,
@@ -157,6 +193,8 @@ import SetbeamCore
             "videoQueueFrames": stats.videoQueueFrames, "videoQueueBytes": stats.videoQueueBytes,
             "audioQueuePackets": stats.audioQueuePackets, "droppedVideoFrames": stats.droppedVideoFrames,
             "droppedAudioPackets": stats.droppedAudioPackets, "droppedPresentationFrames": stats.droppedPresentationFrames, "clockResets": stats.clockResets,
+            "importedSurfaceFrames": stats.importedSurfaces, "surfaceDemandFrames": stats.surfaceDemandFrames,
+            "surfaceDisabled": stats.surfaceDisabled,
             "floatingVisible": floating?.isVisible ?? false, "floatingAboveNormal": (floating?.level.rawValue ?? 0) > NSWindow.Level.normal.rawValue]
         if let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) {
             let destination = URL(fileURLWithPath: args[index+1]); try? data.write(to: destination, options: .atomic)
@@ -193,11 +231,13 @@ import SetbeamCore
     func stopRelay(retireInBackground: Bool = false) {
         decoderGeneration = nil; pictureGeneration = nil
         nextRetry = .distantPast
-        let retiredDecoder = decoder, retiredDirectory = directory
+        let retiredDecoder = decoder, retiredDirectory = directory, retiredTransport = surfaceTransport
+        surfaceTransport = nil
         playback?.stop(); playback = nil; decoder = nil
         directory = nil; url = nil; lastFrameAt = .distantPast
         let retire: @Sendable () -> Void = {
             retiredDecoder?.stop()
+            retiredTransport?.close()
             if let retiredDirectory { try? FileManager.default.removeItem(at: retiredDirectory) }
         }
         if retireInBackground { retirementQueue.async(execute: retire) }
@@ -218,6 +258,8 @@ struct PreviewPlaybackStats {
     var videoQueueFrames = 0, videoQueueBytes = 0, audioQueuePackets = 0
     var droppedVideoFrames = 0, droppedAudioPackets = 0, droppedPresentationFrames = 0, audioSamplesScheduled = 0, clockResets = 0
     var presentedPTS = 0.0, audioPTS = 0.0, audioClockPTS = 0.0, clockPTS = 0.0, videoClockError = 0.0, sourceFPS = 0.0
+    var importedSurfaces = 0, surfaceDemandFrames = 0, surfaceDisabled = false
+    var surfaceDemandAt = Date.distantPast
     var hasAudio: Bool?, audioRendering = false
     var error: String?, audioError: String?
 }
@@ -230,6 +272,7 @@ private final class PreviewPlayback: @unchecked Sendable {
     private let pipeLock = NSLock()
     // The pipe lock covers this value until the parser delivers the complete packet.
     private var recordAudioEpoch: UInt64?
+    private var surfaceDisabled = false
     private let lock = NSLock()
     private var inbox = PreviewInbox()
     private var stats = PreviewPlaybackStats()
@@ -241,6 +284,7 @@ private final class PreviewPlayback: @unchecked Sendable {
     // One handoff stays pending across the main callback and any deferred copy.
     private var deliveryPending = false
     private let pictures: PreviewPicturePool
+    private let surfaceTransport: PreviewSurfaceTransport?
     private let audioEnabled: Bool
     private let synchronizer = AVSampleBufferRenderSynchronizer()
     private var audioRenderer: AVSampleBufferAudioRenderer?
@@ -251,9 +295,11 @@ private final class PreviewPlayback: @unchecked Sendable {
     private var audioClockPaused = false
     private let onFrame: @MainActor @Sendable (PreviewPicture) -> Void
 
-    init(audioEnabled: Bool, muted: Bool, allocations: PreviewBufferAllocations, onFrame: @escaping @MainActor @Sendable (PreviewPicture) -> Void) {
+    init(audioEnabled: Bool, muted: Bool, allocations: PreviewBufferAllocations, surfaceTransport: PreviewSurfaceTransport? = nil,
+         onFrame: @escaping @MainActor @Sendable (PreviewPicture) -> Void) {
         self.audioEnabled = audioEnabled; self.muted = muted; self.onFrame = onFrame
         pictures = PreviewPicturePool(allocations: allocations)
+        self.surfaceTransport = surfaceTransport
         synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
         timer = DispatchSource.makeTimerSource(queue: videoQueue)
         if audioEnabled && !muted {
@@ -273,9 +319,11 @@ private final class PreviewPlayback: @unchecked Sendable {
                 lock.lock()
                 recordAudioEpoch = muted || stopped ? nil : inbox.audioEpoch
                 lock.unlock()
-            }) { packet in
+            }) { record in
+                guard let packet = try resolve(record) else { return }
                 lock.lock(); defer { lock.unlock() }
                 guard !stopped, packet.kind != .audio || recordAudioEpoch == inbox.audioEpoch else { return }
+                if packet.surface != nil { stats.importedSurfaces += 1 }
                 let epoch = inbox.audioEpoch
                 inbox.append(packet)
                 if epoch != inbox.audioEpoch {
@@ -284,12 +332,48 @@ private final class PreviewPlayback: @unchecked Sendable {
                     clearAudioStatus()
                 }
                 // A new picture can change the deadline or require a new clock anchor.
-                if (!audioEnabled || muted), packet.kind == .video { timer.schedule(deadline: .now()) }
+                if (!audioEnabled || muted), packet.kind == .video || packet.kind == .surfaceStatus {
+                    timer.schedule(deadline: .now())
+                }
             }
         } catch {
             lock.lock()
             if !stopped { stats.error = "The local playback decoder sent invalid media. Reconnecting." }
             lock.unlock()
+        }
+    }
+
+    // Called only by the stdout reader. Keep Mach receives and buffer wrapping
+    // outside the scheduling lock.
+    private func resolve(_ packet: PreviewPacket) throws -> PreviewPacket? {
+        switch packet.kind {
+        case .surface:
+            guard let surfaceTransport, !surfaceDisabled else { throw PreviewProtocolError.invalidSurface }
+            let imported = try surfaceTransport.importPicture(packet)
+            try surfaceTransport.grantAvailable()
+            return packet.importing(imported)
+        case .surfaceStatus:
+            guard let surfaceTransport, !surfaceDisabled else { throw PreviewProtocolError.invalidSurface }
+            if packet.flags == UInt32(SBPreviewDisabled) {
+                surfaceTransport.disable()
+                surfaceDisabled = true
+            } else {
+                try surfaceTransport.grantAvailable()
+            }
+            lock.lock(); defer { lock.unlock() }
+            if surfaceDisabled {
+                stats.surfaceDisabled = true
+                stats.surfaceDemandAt = .distantPast
+            } else {
+                stats.surfaceDemandFrames += 1
+                stats.surfaceDemandAt = Date()
+            }
+            return surfaceDisabled ? nil : packet
+        case .video:
+            guard surfaceTransport == nil || surfaceDisabled else { throw PreviewProtocolError.invalidSurface }
+            return packet
+        case .audio, .streams:
+            return packet
         }
     }
 

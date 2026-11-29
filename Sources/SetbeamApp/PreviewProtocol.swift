@@ -3,7 +3,7 @@ import Foundation
 /// The separate decoder emits little-endian SBPF v1 records. Every packet retains
 /// its source PTS in microseconds. Video is packed NV12, audio is 48 kHz stereo Float32.
 struct PreviewPacket: Equatable {
-    enum Kind: UInt16 { case video = 1, audio = 2, streams = 3 }
+    enum Kind: UInt16 { case video = 1, audio = 2, streams = 3, surface = 4, surfaceStatus = 5 }
     let kind: Kind
     let flags: UInt32
     let timestamp: Int64
@@ -16,6 +16,16 @@ struct PreviewPacket: Equatable {
     let aspectDenominator: Int
     let matrix: UInt32
     let payload: Data
+    var surface: ImportedPreviewSurface? = nil
+    var videoBytes: Int { surface == nil ? payload.count : width * height * 3 / 2 }
+    var playoutBytes: Int { kind == .surfaceStatus ? width * height * 3 / 2 : videoBytes }
+
+    func importing(_ surface: ImportedPreviewSurface) -> Self {
+        PreviewPacket(kind: .video, flags: flags, timestamp: timestamp, duration: duration,
+            width: width, height: height, channels: channels, sampleRate: sampleRate,
+            aspectNumerator: aspectNumerator, aspectDenominator: aspectDenominator,
+            matrix: matrix, payload: Data(), surface: surface)
+    }
     // SBPF v1 leaves these video flag bytes zero in older helpers.
     var colorPrimaries: UInt32 { (flags >> 8) & 0xff }
     var transferFunction: UInt32 { (flags >> 16) & 0xff }
@@ -23,7 +33,7 @@ struct PreviewPacket: Equatable {
     var durationSeconds: Double { Double(duration) / 1_000_000 }
 }
 
-enum PreviewProtocolError: Error { case invalidHeader, invalidPayload, oversizedPacket }
+enum PreviewProtocolError: Error { case invalidHeader, invalidPayload, oversizedPacket, invalidSurface }
 
 /// Called on the one stdout pipe. Invalid or oversized data fails closed instead
 /// of scanning arbitrary pixel bytes for another header.
@@ -34,7 +44,7 @@ final class PreviewPacketParser {
     private(set) var failed = false
     static let maximumPayload = 8192 * 8192 * 3 / 2
 
-    func consume(_ data: Data, beganRecord: () -> Void = {}, receive: (PreviewPacket) -> Void) throws {
+    func consume(_ data: Data, beganRecord: () -> Void = {}, receive: (PreviewPacket) throws -> Void) throws {
         guard !failed else { throw PreviewProtocolError.invalidHeader }
         do {
             guard data.count <= Self.maximumPayload + 64 else { throw PreviewProtocolError.oversizedPacket }
@@ -64,7 +74,7 @@ final class PreviewPacketParser {
                 payload = Data()
                 header.removeAll(keepingCapacity: true)
                 payloadSize = nil
-                receive(packet)
+                try receive(packet)
             }
         } catch {
             failed = true
@@ -89,6 +99,16 @@ final class PreviewPacketParser {
             guard (2...8192).contains(width), (2...8192).contains(height), width % 2 == 0, height % 2 == 0,
                   size == width * height * 3 / 2, u32(56) == 1,
                   (1...65536).contains(u32(48)), (1...65536).contains(u32(52)) else { throw PreviewProtocolError.invalidPayload }
+        case .surface:
+            guard (2...3840).contains(width), (2...2160).contains(height), width % 2 == 0, height % 2 == 0,
+                  size == 8, u32(56) == 3,
+                  (1...65536).contains(u32(48)), (1...65536).contains(u32(52)) else { throw PreviewProtocolError.invalidPayload }
+        case .surfaceStatus:
+            guard size == 0, u32(56) == 0, (1...2).contains(u32(12)) else { throw PreviewProtocolError.invalidPayload }
+            if u32(12) == 1 {
+                guard (2...3840).contains(width), (2...2160).contains(height), width % 2 == 0, height % 2 == 0,
+                      i64(24) > 0 else { throw PreviewProtocolError.invalidPayload }
+            }
         case .audio:
             guard u32(40) == 2, u32(44) == 48_000, u32(56) == 2,
                   size > 0, size <= 48_000 * 8 / 2, size % 8 == 0 else { throw PreviewProtocolError.invalidPayload }
@@ -133,16 +153,17 @@ struct PreviewInbox {
 
     mutating func append(_ packet: PreviewPacket) {
         switch packet.kind {
+        case .surface: break // The stdout reader imports the buffer before scheduling media.
         case .streams: hasAudio = packet.flags & 1 != 0
-        case .video:
+        case .video, .surfaceStatus:
             if let previous = latestVideoTimestamp, packet.seconds < previous - 0.5 || packet.seconds > previous + 2 {
                 discontinuity = true; clearMedia()
             }
             latestVideoTimestamp = packet.seconds; decodedFrames += 1
             sourceFrameDuration = packet.durationSeconds
-            video.append(packet); videoBytes += packet.payload.count
+            video.append(packet); videoBytes += packet.videoBytes
             while video.count > Self.maximumVideoFrames || video.count > 1 && videoBytes > Self.maximumVideoBytes {
-                videoBytes -= video.removeFirst().payload.count; droppedVideo += 1; overrun = true
+                videoBytes -= video.removeFirst().videoBytes; droppedVideo += 1; overrun = true
             }
         case .audio:
             audio.append(packet)
@@ -156,8 +177,13 @@ struct PreviewInbox {
     mutating func takeVideo(at seconds: Double) -> PreviewPacket? {
         var current: PreviewPacket?
         while let first = video.first, first.seconds <= seconds + 0.002 {
+            video.removeFirst()
+            videoBytes -= first.videoBytes
+            // An unexported picture can anchor PCM without replacing a
+            // renderable picture that is already due.
+            if first.kind == .surfaceStatus { droppedVideo += 1; continue }
             if current != nil { droppedVideo += 1 }
-            current = video.removeFirst(); videoBytes -= first.payload.count
+            current = first
         }
         return current
     }
@@ -215,7 +241,7 @@ enum PreviewPlaybackTiming {
     /// Playout delay must fit inside the queue at the incoming dimensions/cadence.
     /// Otherwise a full-resolution high-rate source could evict every frame before it is due.
     static func playoutDelay(for packet: PreviewPacket) -> Double {
-        let memoryDepth = max(1, PreviewInbox.maximumVideoBytes / max(1, packet.payload.count))
+        let memoryDepth = max(1, PreviewInbox.maximumVideoBytes / max(1, packet.playoutBytes))
         let depth = min(PreviewInbox.maximumVideoFrames, memoryDepth)
         return min(0.04, max(0, packet.durationSeconds) * Double(depth - 1) / 2)
     }

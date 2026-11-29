@@ -51,15 +51,23 @@ public final class DirectScreenPreview: Sendable {
 
     func clear(_ generation: UUID) { reset(to: generation, ifCurrent: generation) }
 
-    func retire(_ generation: UUID) { reset(to: nil, ifCurrent: generation) }
+    func retire(_ generation: UUID) {
+        guard reset(to: nil, ifCurrent: generation) else { return }
+        copies.withLock { pool in
+            guard state.withLock({ $0.snapshot.generation == nil }) else { return }
+            pool.retire()
+        }
+    }
 
-    private func reset(to generation: UUID?, ifCurrent expected: UUID? = nil) {
-        let observers = state.withLock { state -> [AsyncStream<Void>.Continuation] in
-            guard expected == nil || state.snapshot.generation == expected else { return [] }
+    @discardableResult private func reset(to generation: UUID?, ifCurrent expected: UUID? = nil) -> Bool {
+        let observers = state.withLock { state -> [AsyncStream<Void>.Continuation]? in
+            guard expected == nil || state.snapshot.generation == expected else { return nil }
             state.snapshot = Snapshot(generation: generation, epoch: state.snapshot.epoch &+ 1)
             return Array(state.observers.values)
         }
+        guard let observers else { return false }
         for observer in observers { observer.yield() }
+        return true
     }
 
     func submit(_ source: CVPixelBuffer, generation: UUID, capturePTS: CMTime, duration: CMTime, frameRate: Int) {
@@ -96,6 +104,17 @@ private struct ScreenPreviewCopies {
     private var allocations = OSAllocatedUnfairLock(initialState: 0)
     private var retiredAllocations: [OSAllocatedUnfairLock<Int>] = []
 
+    /// Drop cached surfaces when leaving Mac capture. Any held pictures still
+    /// count toward the next pool's capacity until their consumers release them.
+    mutating func retire() {
+        guard let pool else { return }
+        CVPixelBufferPoolFlush(pool, .excessBuffers)
+        self.pool = nil; format = nil
+        retiredAllocations.append(allocations)
+        allocations = OSAllocatedUnfairLock(initialState: 0)
+        retiredAllocations.removeAll { $0.withLock { $0 == 0 } }
+    }
+
     mutating func copy(_ source: CVPixelBuffer) -> CVPixelBuffer? {
         let format = Format(width: CVPixelBufferGetWidth(source), height: CVPixelBufferGetHeight(source),
                             type: CVPixelBufferGetPixelFormatType(source))
@@ -105,14 +124,8 @@ private struct ScreenPreviewCopies {
               CVPixelBufferGetPlaneCount(source) == 2 else { return nil }
 
         if pool == nil || self.format != format {
-            if let pool {
-                CVPixelBufferPoolFlush(pool, .excessBuffers)
-                retiredAllocations.append(allocations)
-            }
-            allocations = OSAllocatedUnfairLock(initialState: 0)
-            retiredAllocations.removeAll { $0.withLock { $0 == 0 } }
+            retire()
             self.format = format
-            pool = nil
             let attributes: [CFString: Any] = [kCVPixelBufferWidthKey: format.width, kCVPixelBufferHeightKey: format.height,
                 kCVPixelBufferPixelFormatTypeKey: format.type, kCVPixelBufferIOSurfacePropertiesKey: [:]]
             CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)

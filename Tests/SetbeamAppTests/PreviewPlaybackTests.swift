@@ -23,7 +23,14 @@ final class PreviewPlaybackTests: XCTestCase {
         put(UInt64(packet.width), 32, 4); put(UInt64(packet.height), 36, 4)
         put(UInt64(packet.channels), 40, 4); put(UInt64(packet.sampleRate), 44, 4)
         put(UInt64(packet.aspectNumerator), 48, 4); put(UInt64(packet.aspectDenominator), 52, 4)
-        put(UInt64(packet.kind == .streams ? 0 : packet.kind.rawValue), 56, 4); put(UInt64(packet.matrix), 60, 4)
+        let format: UInt64
+        switch packet.kind {
+        case .video: format = 1
+        case .audio: format = 2
+        case .surface: format = 3
+        case .streams, .surfaceStatus: format = 0
+        }
+        put(format, 56, 4); put(UInt64(packet.matrix), 60, 4)
         return header + packet.payload
     }
     func testFragmentedInterleavedPacketsRetainDimensionsCadenceAndCommonTimestamps() throws {
@@ -70,6 +77,20 @@ final class PreviewPlaybackTests: XCTestCase {
         XCTAssertEqual(inbox.droppedVideo, 2)
         XCTAssertEqual(inbox.video.first?.timestamp, 50_001)
     }
+    func testSurfacePressureUsesVideoTimingWithoutSupersedingTheLastDuePicture() throws {
+        let timing = PreviewPacket(kind: .surfaceStatus, flags: 1, timestamp: 16_667, duration: 16_667,
+            width: 4, height: 2, channels: 0, sampleRate: 0, aspectNumerator: 0, aspectDenominator: 1,
+            matrix: 0, payload: Data())
+        var inbox = PreviewInbox()
+        inbox.append(video(0))
+        try PreviewPacketParser().consume(encoded(timing)) { inbox.append($0) }
+        XCTAssertTrue(PreviewPlaybackTiming.needsAnchor(inbox, anchored: false, clock: 0))
+        XCTAssertEqual(inbox.video.last?.timestamp, 16_667)
+        XCTAssertEqual(inbox.videoBytes, video(0).payload.count)
+        XCTAssertEqual(inbox.takeVideo(at: 0.020)?.timestamp, 0)
+        XCTAssertEqual(inbox.droppedVideo, 1)
+    }
+
     func testSlowConsumerHasBoundedVideoMemoryAndAudioDuration() {
         var inbox = PreviewInbox()
         for index in 0..<100 { inbox.append(video(Int64(index) * 16_667, width: 1920, height: 1080)); inbox.append(audio(Int64(index) * 20_000)) }
@@ -244,7 +265,10 @@ final class PreviewPlaybackTests: XCTestCase {
             print("Native RTSP playback: \(after.width)x\(after.height), \(String(format: "%.3f", after.sourceFPS)) fps, \(after.presentedFrames - before.presentedFrames) frames over \(elapsed), max presentation/clock difference \(String(format: "%.2f", (errors.max() ?? 0) * 1000))ms, \(after.clockResets) shared-clock anchors")
             XCTAssertEqual(after.width, 1280); XCTAssertEqual(after.height, 720)
             XCTAssertEqual(after.sourceFPS, 24, accuracy: 0.05)
-            XCTAssertGreaterThan(after.presentedFrames - before.presentedFrames, 45)
+            XCTAssertGreaterThan(after.presentedFrames - before.presentedFrames, 45,
+                "Decoded \(after.decodedFrames - before.decodedFrames), imported \(after.importedSurfaces - before.importedSurfaces), " +
+                "pressure \(after.surfaceDemandFrames - before.surfaceDemandFrames), " +
+                "delivery drops \(after.droppedPresentationFrames - before.droppedPresentationFrames)")
             XCTAssertEqual(deliveredPictures, after.presentedFrames - before.presentedFrames)
             XCTAssertEqual(modelChanges, 0, "Advancing same-size frames must not invalidate SwiftUI layout.")
             pictures.cancel()

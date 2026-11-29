@@ -129,6 +129,28 @@ Core Video use the same aspect. A private, non-propagating pixel-buffer
 attachment carries the allocation lease into renderers. Each NativePreview has an eight-buffer
 ceiling shared across formats and decoder restarts.
 
+With `SETBEAM_PREVIEW_IOSURFACE=1`, a supervised decoder can export an
+unscaled VideoToolbox NV12 picture as a Mach send right. The helper writes a
+ticket beside the original timing and color metadata on stdout. PCM stays on
+the same pipe. The spawn registers the receive port's send right for that child
+only and leaves the app's Mach registrations alone. The helper takes the right
+out of its inherited registrations before opening VideoToolbox. The receiver
+checks each ticket and spawn nonce, authenticates the supervisor's child by
+kernel audit PID and PID version, and validates the two IOSurface planes before
+wrapping them in Core Video. No listener or named service is registered.
+
+A private nonblocking socket carries grants and releases. Every grant spends
+one of the same eight slots used by the raw pixel-buffer pool. A slot stays
+reserved through queued export, import, and renderer use, including across a
+decoder replacement. The pixel-buffer attachment ends the render lease
+when its last owner releases it. VideoToolbox and Core Video continue to
+govern the underlying surface's reuse. An exhausted budget sends the picture's
+timestamp so PCM can keep using the source clock even during a decoder restart. A size, crop, color format, or software picture that
+cannot use the transport sends a marker that returns unspent grants before
+ordinary NV12 resumes. If spawn setup or the transport fails, playback falls
+back to raw video, trying hardware decode before software. The per-spawn Mach
+registration uses macOS SPI and is only attempted with the opt-in flag.
+
 The native preview reads up to 64 KiB from a ready decoder pipe in one read.
 It returns available bytes immediately, even for a small or sparse picture.
 Pipe packet assembly, pixel copies and sample creation run outside the

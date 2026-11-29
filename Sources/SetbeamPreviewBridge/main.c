@@ -11,6 +11,9 @@
 #include <libavutil/channel_layout.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
+#include "SetbeamPreviewIPC.h"
+#include <CoreVideo/CoreVideo.h>
+#include <errno.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -18,7 +21,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { HEADER_BYTES = 64, VIDEO = 1, AUDIO = 2, STREAMS = 3 };
+enum { HEADER_BYTES = 64, VIDEO = 1, AUDIO = 2, STREAMS = 3, SURFACE = 4, SURFACE_STATUS = 5 };
 static volatile sig_atomic_t stopping;
 static void interrupted(int signal_number) { (void)signal_number; stopping = 1; }
 static int interrupt_io(void *unused) { (void)unused; return stopping; }
@@ -33,7 +36,7 @@ static int record_header(int kind, int flags, int64_t pts, int64_t duration, int
     uint8_t header[HEADER_BYTES]={ 'S','B','P','F',1,0,0,0 }; header[6]=(uint8_t)kind;
     le32(header+8,(uint32_t)size); le32(header+12,flags);le64(header+16,pts);le64(header+24,duration);
     le32(header+32,width);le32(header+36,height);le32(header+40,channels);le32(header+44,rate);
-    le32(header+48,aspect.num);le32(header+52,aspect.den);le32(header+56,kind==VIDEO?1:kind==AUDIO?2:0);le32(header+60,matrix);
+    le32(header+48,aspect.num);le32(header+52,aspect.den);le32(header+56,kind==VIDEO?1:kind==AUDIO?2:kind==SURFACE?3:0);le32(header+60,matrix);
     return write_all(header,sizeof(header));
 }
 static int record(int kind, int flags, int64_t pts, int64_t duration, int width, int height,
@@ -41,6 +44,100 @@ static int record(int kind, int flags, int64_t pts, int64_t duration, int width,
     if(record_header(kind,flags,pts,duration,width,height,channels,rate,aspect,matrix,size)<0)return -1;
     return size?write_all(data,size):0;
 }
+// Each export spends one grant from the app's render budget. Keep the decoder
+// buffer pinned until the imported CVPixelBuffer (including its renderers) lets go.
+typedef struct {
+    CVPixelBufferRef buffer;
+    uint64_t ticket;
+} SurfaceLease;
+
+typedef struct {
+    mach_port_t inbox;
+    uint64_t nonce;
+    bool enabled;
+    SurfaceLease leases[SBPreviewSurfaceLimit];
+    uint64_t grants[SBPreviewSurfaceLimit];
+    unsigned grant_count;
+} SurfaceTransport;
+
+static int surface_status(uint32_t status, int64_t pts, int64_t duration, int width, int height) {
+    return record_header(SURFACE_STATUS, status, pts, duration, width, height, 0, 0, (AVRational){0,1}, 0, 0);
+}
+
+static int service_surface_leases(SurfaceTransport *transport) {
+    SBPreviewControl control;
+    int result;
+    while ((result = sb_preview_control_receive(STDIN_FILENO, &control)) > 0) {
+        if (control.kind == SBPreviewGrant && control.ticket) {
+            if (!transport->enabled) continue;
+            if (transport->grant_count == SBPreviewSurfaceLimit) return AVERROR_INVALIDDATA;
+            transport->grants[transport->grant_count++] = control.ticket;
+        } else if (control.kind == SBPreviewRelease && control.ticket) {
+            for (unsigned i = 0; i < SBPreviewSurfaceLimit; i++) {
+                SurfaceLease *lease = &transport->leases[i];
+                if (lease->ticket != control.ticket || !lease->buffer) continue;
+                CVPixelBufferRelease(lease->buffer);
+                // Core Video governs reuse after the renderer releases the
+                // imported CVPixelBuffer. This is only the transport's pin.
+                *lease = (SurfaceLease){0};
+                break;
+            }
+        } else {
+            return AVERROR_INVALIDDATA;
+        }
+    }
+    return result < 0 ? AVERROR(EPIPE) : 0;
+}
+
+static int export_surface(SurfaceTransport *transport, CVPixelBufferRef buffer,
+                          int flags, int64_t pts, int64_t duration, int width, int height,
+                          AVRational aspect, int matrix) {
+    IOSurfaceRef surface = CVPixelBufferGetIOSurface(buffer);
+    SurfaceLease *slot = NULL;
+    for (unsigned i = 0; i < SBPreviewSurfaceLimit; i++) {
+        SurfaceLease *lease = &transport->leases[i];
+        if (lease->buffer && CVPixelBufferGetIOSurface(lease->buffer) == surface)
+            return surface_status(SBPreviewDemand, pts, duration, width, height);
+        if (!lease->buffer && !slot) slot = lease;
+    }
+    // A stalled window or reader must not block decode or the PCM stream.
+    if (!transport->grant_count || !slot) return surface_status(SBPreviewDemand, pts, duration, width, height);
+    uint64_t ticket = transport->grants[0];
+    mach_port_t right = IOSurfaceCreateMachPort(surface);
+    if (!MACH_PORT_VALID(right)) return AVERROR(EIO);
+    int result = sb_preview_send(transport->inbox, right, transport->nonce, ticket);
+    sb_preview_release_port(right);
+    if (result == MACH_SEND_TIMED_OUT) return surface_status(SBPreviewDemand, pts, duration, width, height);
+    if (result != KERN_SUCCESS) return AVERROR(EPIPE);
+
+    transport->grant_count--;
+    memmove(transport->grants, transport->grants + 1, transport->grant_count * sizeof(ticket));
+    *slot = (SurfaceLease){CVPixelBufferRetain(buffer), ticket};
+    uint8_t marker[8];
+    le64(marker, ticket);
+    return record(SURFACE, flags, pts, duration, width, height, 0, 0, aspect, matrix, marker, sizeof(marker));
+}
+
+static bool eligible_surface(const AVFrame *frame, int max_width, bool full) {
+    int width = frame->width, height = frame->height;
+    if (frame->format != AV_PIX_FMT_VIDEOTOOLBOX || !frame->data[3] ||
+        (max_width > 0 && width > max_width) ||
+        frame->crop_left || frame->crop_right || frame->crop_top || frame->crop_bottom) return false;
+    CVPixelBufferRef buffer = (CVPixelBufferRef)frame->data[3];
+    CGRect clean = CVImageBufferGetCleanRect(buffer);
+    if (!CGRectEqualToRect(clean, CGRectMake(0, 0, width, height))) return false;
+    OSType format = full ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange :
+        kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+    return sb_preview_valid_surface(CVPixelBufferGetIOSurface(buffer), width, height, format);
+}
+
+static void close_surface_transport(SurfaceTransport *transport) {
+    for (unsigned i = 0; i < SBPreviewSurfaceLimit; i++) {
+        if (transport->leases[i].buffer) CVPixelBufferRelease(transport->leases[i].buffer);
+    }
+    sb_preview_release_port(transport->inbox);
+}
+
 typedef struct Decoder {
     AVCodecContext *codec;
     AVStream *stream;
@@ -98,9 +195,17 @@ static int64_t timestamp(Decoder *decoder, const AVFrame *frame, int64_t duratio
 int main(int argc,char **argv) {
     if(argc<2) { fprintf(stderr,"Usage: setbeam-preview URL [--videotoolbox] [--silent] [--width N] [--fps N]\n");return 2; }
     int silent=0,max_width=0,max_fps=0,prefer_hardware=0;
+    SurfaceTransport transport = {0};
     for(int i=2;i<argc;i++) {
         if(!strcmp(argv[i],"--silent"))silent=1;
         else if(!strcmp(argv[i],"--videotoolbox"))prefer_hardware=1;
+        else if(!strcmp(argv[i],"--iosurface")&&i+1<argc) {
+            char *end;
+            errno=0;
+            transport.nonce=strtoull(argv[++i],&end,10);
+            if(errno||*end||!transport.nonce)return 2;
+            transport.enabled=true;
+        }
         else if(!strcmp(argv[i],"--width")&&i+1<argc)max_width=atoi(argv[++i]);
         else if(!strcmp(argv[i],"--fps")&&i+1<argc)max_fps=atoi(argv[++i]);
         else { fprintf(stderr,"Invalid playback option\n");return 2; }
@@ -109,6 +214,11 @@ int main(int argc,char **argv) {
     av_log_set_level(AV_LOG_ERROR);avformat_network_init();
     AVFormatContext *input=avformat_alloc_context();
     if(!input)return 1;
+    if (transport.enabled && !(transport.inbox = sb_preview_take_inbox())) {
+        fputs("Local playback: private IOSurface inbox unavailable.\n", stderr);
+        avformat_free_context(input);
+        return 1;
+    }
     input->interrupt_callback=(AVIOInterruptCB){interrupt_io,NULL};
     AVDictionary *options=NULL;
     av_dict_set(&options,"rtsp_transport","tcp",0);av_dict_set(&options,"rw_timeout","5000000",0);
@@ -153,7 +263,15 @@ int main(int argc,char **argv) {
         }
         result=avcodec_send_packet(decoder->codec,draining?NULL:packet);av_packet_unref(packet);
         if(result<0)goto finish;
-        while((result=avcodec_receive_frame(decoder->codec,frame))>=0) {
+        for (;;) {
+            // Retire old surfaces before taking a new frame from the decoder,
+            // which can begin using one of those same surfaces again.
+            if (transport.inbox) {
+                result = service_surface_leases(&transport);
+                if (result < 0) goto finish;
+            }
+            result = avcodec_receive_frame(decoder->codec, frame);
+            if (result < 0) break;
             if(decoder==&video) {
                 if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX &&
                     (frame->decode_error_flags || (frame->flags & AV_FRAME_FLAG_CORRUPT))) {
@@ -173,7 +291,18 @@ int main(int argc,char **argv) {
                 previous_video_pts=pts;previous_video_duration=duration;decoder->next_pts=pts+duration;
                 if(max_fps>0&&last_video!=INT64_MIN&&pts>=last_video&&pts-last_video<1000000/max_fps){av_frame_unref(frame);continue;}
                 last_video=pts;
-                if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
+                const AVCodecParameters *metadata=video.stream->codecpar;
+                enum AVColorRange range=frame->color_range==AVCOL_RANGE_UNSPECIFIED?metadata->color_range:frame->color_range;
+                int use_surface = transport.enabled && eligible_surface(frame, max_width, range==AVCOL_RANGE_JPEG);
+                if (transport.enabled && !use_surface) {
+                    // The disable record follows all exports. Keep old leases
+                    // pinned and send subsequent video as packed NV12.
+                    transport.enabled = false;
+                    transport.grant_count = 0;
+                    result = surface_status(SBPreviewDisabled, 0, 0, 0, 0);
+                    if (result < 0) goto finish;
+                }
+                if (!use_surface && frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
                     result = av_hwframe_map(host, frame, AV_HWFRAME_MAP_READ);
                     if (result < 0) {
                         av_frame_unref(host);
@@ -194,8 +323,7 @@ int main(int argc,char **argv) {
                 if(max_width>0&&width>max_width){height=(int)((int64_t)height*max_width/width);width=max_width;}
                 width=(width+1)&~1;height=(height+1)&~1;
                 if(width<2||height<2||width>8192||height>8192){result=AVERROR(EINVAL);goto finish;}
-                const AVCodecParameters *metadata=video.stream->codecpar;
-                enum AVColorRange range=frame->color_range==AVCOL_RANGE_UNSPECIFIED?metadata->color_range:frame->color_range;
+                range=frame->color_range==AVCOL_RANGE_UNSPECIFIED?metadata->color_range:frame->color_range;
                 enum AVColorSpace colorspace=frame->colorspace==AVCOL_SPC_UNSPECIFIED?metadata->color_space:frame->colorspace;
                 int full=range==AVCOL_RANGE_JPEG;
                 int matrix=5,coefficient_id=SWS_CS_ITU601;
@@ -212,6 +340,13 @@ int main(int argc,char **argv) {
                 enum AVColorPrimaries primaries=frame->color_primaries==AVCOL_PRI_UNSPECIFIED?metadata->color_primaries:frame->color_primaries;
                 enum AVColorTransferCharacteristic transfer=frame->color_trc==AVCOL_TRC_UNSPECIFIED?metadata->color_trc:frame->color_trc;
                 int flags=full | ((primaries & 255)<<8) | ((transfer & 255)<<16);
+                if (use_surface) {
+                    result = export_surface(&transport, (CVPixelBufferRef)frame->data[3],
+                                            flags, pts, duration, width, height, aspect, matrix);
+                    if (result < 0) goto finish;
+                    av_frame_unref(frame);
+                    continue;
+                }
                 if (frame->format == AV_PIX_FMT_NV12 && width == frame->width && height == frame->height &&
                     frame->linesize[0] == width && frame->linesize[1] == width && frame->data[0] && frame->data[1]) {
                     /* Packed NV12 already matches SBPF. The planes need not be adjacent in memory. */
@@ -260,6 +395,7 @@ int main(int argc,char **argv) {
         if(result!=AVERROR(EAGAIN)&&result!=AVERROR_EOF)goto finish;
     }
 finish:
+    close_surface_transport(&transport);
     if(result<0&&!stopping&&result!=AVERROR_EOF){char message[AV_ERROR_MAX_STRING_SIZE];av_strerror(result,message,sizeof(message));fprintf(stderr,"Local playback decoder: %s\n",message);}
     av_freep(&pixels);sws_freeContext(scale);swr_free(&resample);av_channel_layout_uninit(&audio_layout);av_frame_free(&frame);av_frame_free(&host);av_packet_free(&packet);
     avcodec_free_context(&video.codec);avcodec_free_context(&audio.codec);avformat_close_input(&input);avformat_network_deinit();

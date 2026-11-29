@@ -26,7 +26,7 @@ LICENSES = (
     "FFmpeg-LGPL-2.1.txt", "Opus-BSD.txt", "MediaMTX-MIT.txt", "FFmpeg-build-configuration.txt",
     "build-runtime.sh", "build-support.py", "patch-avfoundation.py", "patch-video-decode.py", "patch-video-progress.py",
     "build-preview-bridge.sh",
-    "setbeam-preview.c", "setbeam-preview-build.txt",
+    "setbeam-preview.c", "setbeam-preview-transport.c", "SetbeamPreviewIPC.h", "setbeam-preview-build.txt",
 )
 RESOURCES = (
     "Setbeam.icns", "reader.js", "viewer.html", "expired.html", "viewer.css", "viewer.js",

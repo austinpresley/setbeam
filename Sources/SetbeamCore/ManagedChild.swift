@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import SetbeamPreviewIPC
 
 /// A direct executable in its own process group. No shell or global process matching.
 public final class ManagedChild: @unchecked Sendable {
@@ -18,7 +19,7 @@ public final class ManagedChild: @unchecked Sendable {
     public init(name: String, executable: URL, arguments: [String], directory: URL, onOutput: (@Sendable (Data) -> Void)? = nil,
                 standardInput: FileHandle? = nil, onFirstVideoFrame: (@Sendable (ManagedChild) -> Void)? = nil,
                 onErrorOutput: (@Sendable (ManagedChild) -> Void)? = nil,
-                readLargeOutput: Bool = false) throws {
+                readLargeOutput: Bool = false, previewInbox: mach_port_t = 0, onSpawn: ((pid_t) -> Void)? = nil) throws {
         self.name = name
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
@@ -43,6 +44,9 @@ public final class ManagedChild: @unchecked Sendable {
         values += ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR=\(directory.path)", "LC_ALL=C"]
         let supervisor = executable.deletingLastPathComponent().appendingPathComponent("setbeam-supervisor")
         let supervised = FileManager.default.isExecutableFile(atPath: supervisor.path)
+        if previewInbox != 0, !supervised {
+            throw SetbeamError.runtime("The private preview transport requires the media supervisor.")
+        }
         let launched = supervised ? supervisor : executable
         let launchArguments = supervised ? [String(getpid()), "--", executable.path] + arguments : arguments
         let argv = ([launched.path] + launchArguments).map { strdup($0) } + [nil]
@@ -51,11 +55,16 @@ public final class ManagedChild: @unchecked Sendable {
         var child: pid_t = 0
         let result = argv.withUnsafeBufferPointer { argumentPointer in
             envp.withUnsafeBufferPointer { environmentPointer in
-                posix_spawn(&child, launched.path, &actions, &attributes, argumentPointer.baseAddress!, environmentPointer.baseAddress!)
+                if previewInbox != 0 {
+                    return sb_preview_spawn(&child, launched.path, &actions, &attributes,
+                        argumentPointer.baseAddress!, environmentPointer.baseAddress!, previewInbox)
+                }
+                return posix_spawn(&child, launched.path, &actions, &attributes, argumentPointer.baseAddress!, environmentPointer.baseAddress!)
             }
         }
         guard result == 0 else { throw SetbeamError.runtime("Could not start \(name): \(String(cString: strerror(result)))") }
         pid = child
+        onSpawn?(child)
         try? output.fileHandleForWriting.close(); try? errors.fileHandleForWriting.close()
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             guard let data = readLargeOutput ? self?.readAvailableOutput(handle) : handle.availableData else { return }

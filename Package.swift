@@ -14,10 +14,13 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0")
     ],
     targets: [
-        .target(name: "SetbeamCore"),
+        .target(name: "SetbeamPreviewIPC", linkerSettings: [
+            .linkedFramework("IOSurface"), .linkedLibrary("bsm")
+        ]),
+        .target(name: "SetbeamCore", dependencies: ["SetbeamPreviewIPC"]),
         .executableTarget(
             name: "SetbeamApp",
-            dependencies: ["SetbeamCore", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["SetbeamCore", "SetbeamPreviewIPC", .product(name: "Sparkle", package: "Sparkle")],
             resources: [.copy("Resources")],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),

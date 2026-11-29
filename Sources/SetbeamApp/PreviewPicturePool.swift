@@ -7,6 +7,7 @@ final class PreviewPicturePool {
     /// threshold. Renderers can retain pixel buffers after the PreviewPicture wrapper is gone.
     /// Eight NV12 surfaces use about 96 MiB at 4K, regardless of how long a consumer is stalled.
     static let maximumBuffers = 8
+    private let reuseOnly = [kCVPixelBufferPoolAllocationThresholdKey: 0] as CFDictionary
     private let allocationLimits = [kCVPixelBufferPoolAllocationThresholdKey: maximumBuffers] as CFDictionary
     private let allocations: PreviewBufferAllocations
     private let allocationKey = "app.setbeam.preview-buffer-allocation" as CFString
@@ -18,6 +19,7 @@ final class PreviewPicturePool {
     }
 
     func makePicture(_ frame: PreviewPacket) -> PreviewPicture? {
+        if let imported = frame.surface { return makePicture(imported.pixelBuffer, for: frame) }
         let format = frame.flags & 1 != 0 ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         if pool == nil || poolFormat != (frame.width, frame.height, format) {
             let attributes: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: format, kCVPixelBufferWidthKey: frame.width,
@@ -25,14 +27,20 @@ final class PreviewPicturePool {
             pool = nil; CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attributes as CFDictionary, &pool)
             poolFormat = (frame.width, frame.height, format)
         }
-        var pixelBuffer: CVPixelBuffer?
-        guard let pool,
-              CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(kCFAllocatorDefault, pool, allocationLimits, &pixelBuffer) == kCVReturnSuccess,
-              let pixelBuffer else { return nil }
-        // This lease follows the CVPixelBuffer into renderers, including after its pool has
-        // been replaced by a new format. A per-pool threshold alone resets on every resize.
+        guard let pool else { return nil }
+        var buffer: CVPixelBuffer?
+        var reservation: PreviewBufferAllocation?
+        // Ask for a cached buffer first. Reserve a slot before any new
+        // allocation, including after a format or decoder replacement.
+        if CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(kCFAllocatorDefault, pool, reuseOnly, &buffer) != kCVReturnSuccess {
+            guard let lease = allocations.reserve(),
+                  CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(kCFAllocatorDefault, pool, allocationLimits, &buffer) == kCVReturnSuccess else { return nil }
+            reservation = lease
+        }
+        guard let pixelBuffer = buffer else { return nil }
         if CVBufferCopyAttachment(pixelBuffer, allocationKey, nil) == nil {
-            guard let lease = allocations.reserve() else { return nil }
+            // Core Video can clear a recycled buffer's attachments.
+            guard let lease = reservation ?? allocations.reserve() else { return nil }
             CVBufferSetAttachment(pixelBuffer, allocationKey, lease, .shouldNotPropagate)
         }
         guard CVPixelBufferLockBaseAddress(pixelBuffer, []) == kCVReturnSuccess else { return nil }
@@ -48,6 +56,10 @@ final class PreviewPicturePool {
             }
         }
         CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
+        return makePicture(pixelBuffer, for: frame)
+    }
+
+    private func makePicture(_ pixelBuffer: CVPixelBuffer, for frame: PreviewPacket) -> PreviewPicture {
         let matrix: CFString
         switch frame.matrix {
         case 1: matrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2
@@ -99,16 +111,22 @@ final class PreviewBufferAllocations {
     private let limit: Int
     private var count = 0
     init(limit: Int) { self.limit = limit }
-    fileprivate func reserve() -> PreviewBufferAllocation? {
+
+    func reserve() -> PreviewBufferAllocation? {
         lock.lock(); defer { lock.unlock() }
         guard count < limit else { return nil }
         count += 1
         return PreviewBufferAllocation(owner: self)
     }
-    func release() { lock.lock(); count -= 1; lock.unlock() }
+
+    fileprivate func release() {
+        lock.lock()
+        count -= 1
+        lock.unlock()
+    }
 }
 
-private final class PreviewBufferAllocation: NSObject {
+final class PreviewBufferAllocation: NSObject {
     private let owner: PreviewBufferAllocations
     init(owner: PreviewBufferAllocations) { self.owner = owner }
     deinit { owner.release() }
