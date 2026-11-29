@@ -41,6 +41,7 @@ public actor MediaRuntime {
     private var audienceUsesVideoToolbox = false
     private weak var audienceHardwareInput: ManagedChild?
     private var audienceNeedsSoftware = false
+    private let experimentalRTSPVideoToolbox = ProcessInfo.processInfo.environment["SETBEAM_EXPERIMENTAL_RTSP_VIDEOTOOLBOX"] == "1"
     private var source: VideoSource = .sample
     private var sourceNeedsConfiguration = false
     private let beforeSourceConfigurationStep: @Sendable (SourceConfigurationStep) async throws -> Void
@@ -287,10 +288,12 @@ public actor MediaRuntime {
     private func publisherURL(_ path: String) -> String { "rtsp://publisher:\(publisherPassword)@127.0.0.1:\(rtspPort)/\(path)" }
     private func publishArguments(_ path: String) -> [String] { ["-f", "rtsp", "-rtsp_transport", "tcp", publisherURL(path)] }
     private func child(_ name: String, _ executable: String, _ arguments: [String], standardInput: FileHandle? = nil,
-                       onFirstVideoFrame: (@Sendable (ManagedChild) -> Void)? = nil, onOutput: (@Sendable (Data) -> Void)? = nil) throws -> ManagedChild {
+                       onFirstVideoFrame: (@Sendable (ManagedChild) -> Void)? = nil, onOutput: (@Sendable (Data) -> Void)? = nil,
+                       onErrorOutput: (@Sendable (ManagedChild) -> Void)? = nil) throws -> ManagedChild {
         guard let directory else { throw SetbeamError.runtime("Media session has not been prepared.") }
         return try ManagedChild(name: name, executable: paths.tools.appendingPathComponent(executable), arguments: arguments,
-                                directory: directory, onOutput: onOutput, standardInput: standardInput, onFirstVideoFrame: onFirstVideoFrame)
+                                directory: directory, onOutput: onOutput, standardInput: standardInput,
+                                onFirstVideoFrame: onFirstVideoFrame, onErrorOutput: onErrorOutput)
     }
 
     private func launchServer() async throws {
@@ -572,10 +575,16 @@ public actor MediaRuntime {
         guard generation == audienceGeneration else { return }
         throw SetbeamError.runtime("The holding output did not become ready. The input has not changed.")
     }
+    private var wantsGuardedRTSPVideoToolbox: Bool {
+        if case .network = source { return experimentalRTSPVideoToolbox }
+        return false
+    }
+
     private var wantsAudienceVideoToolbox: Bool {
-        // These inputs use Setbeam's own even-size 8-bit H.264 private publisher or fixture.
         // Relayed streams can change codec, bit depth and geometry on the same address.
-        !holding && !audienceNeedsSoftware && (source == .sample || source.isMacCapture || source.isCapture)
+        // The experimental RTSP decoder checks each picture's active SPS.
+        !holding && !audienceNeedsSoftware &&
+            (source == .sample || source.isMacCapture || source.isCapture || wantsGuardedRTSPVideoToolbox)
     }
 
     private var freshPrivatePublisher: ManagedChild? {
@@ -587,6 +596,7 @@ public actor MediaRuntime {
     private func launchAudience() throws {
         guard sharing else { return }
         let directVideoToolbox = wantsAudienceVideoToolbox
+        let guardedRTSP = directVideoToolbox && wantsGuardedRTSPVideoToolbox
         let hardwareInput = directVideoToolbox ? freshPrivatePublisher : nil
         // A new source PID can appear before MediaMTX has a private stream for DESCRIBE.
         guard !directVideoToolbox || hardwareInput != nil else { return }
@@ -597,6 +607,7 @@ public actor MediaRuntime {
         } else {
             if directVideoToolbox {
                 args += ["-xerror", "-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
+                if guardedRTSP { args += ["-hwaccel_flags:v", "+setbeam_bt709", "-err_detect:v", "explode"] }
             }
             // Frame-threaded decoding can buffer a core-count's worth of pictures. At
             // 1 fps that can exceed the publisher watchdog before producing its first frame.
@@ -607,9 +618,15 @@ public actor MediaRuntime {
             args += MediaOutputContract.audienceVideoArguments(audienceQuality, frameRate: audienceFrameRate,
                 directVideoToolbox: directVideoToolbox,
                 adaptiveScreenCadence: source.isMacCapture && screenFrameRate != .fps1 && ScreenFrameCadence.adaptationEnabled) + ["-c:a", "copy"]
+            if guardedRTSP {
+                // Adjacent selected pictures can round to the same nominal frame-rate tick.
+                // Keep the filter's RTSP time base through the audience encode.
+                args += ["-enc_time_base:v", "filter"]
+            }
         }
         audiencePublisher = try child(holding ? "Audience holding output" : "Audience relay", "ffmpeg", args + publishArguments("live"),
-                                      onFirstVideoFrame: firstVideoFrameObserver)
+                                      onFirstVideoFrame: firstVideoFrameObserver,
+                                      onErrorOutput: guardedRTSP ? guardedRTSPErrorObserver : nil)
         audienceUsesVideoToolbox = directVideoToolbox
         audienceHardwareInput = hardwareInput
         audienceStartedAt = Date(); audienceRevision += 1
@@ -839,6 +856,53 @@ public actor MediaRuntime {
     private var firstVideoFrameObserver: @Sendable (ManagedChild) -> Void {
         { [weak self] publisher in Task { await self?.confirmFirstVideoFrame(from: publisher) } }
     }
+
+    private static func guardedRTSPRejection(_ error: String) -> String? {
+        if error.contains("VideoToolbox input SPS is outside the Setbeam BT.709 contract.") { return "rtsp-sps" }
+        if error.contains("VideoToolbox did not return video-range NV12.") ||
+            error.contains("Unsupported direct VideoToolbox frame; use the software path.") ||
+            error.contains("Decoded VideoToolbox frame is outside the Setbeam BT.709 contract.") { return "rtsp-decoded-frame" }
+        return nil
+    }
+
+    private var guardedRTSPErrorObserver: @Sendable (ManagedChild) -> Void {
+        { [weak self] publisher in
+            guard let reason = Self.guardedRTSPRejection(publisher.recentError) else { return }
+            Task { await self?.rejectGuardedRTSP(publisher, reason: reason) }
+        }
+    }
+
+    private func rejectGuardedRTSP(_ publisher: ManagedChild, reason: String) async {
+        await acquireOperation()
+        defer { releaseOperation() }
+        guard !replacingSource, sharing, !holding, mediaServer?.isRunning == true,
+              audiencePublisher === publisher, let input = freshPrivatePublisher,
+              input === audienceHardwareInput else { return }
+        restartAudience(rejection: reason)
+        _ = await refreshSnapshot(earlyReadinessCheck: true)
+    }
+
+    private func restartAudience(rejection: String? = nil) {
+        let input = wantsAudienceVideoToolbox ? freshPrivatePublisher : nil
+        if let publisher = audiencePublisher {
+            let error = publisher.recentError
+            let reason = rejection ?? (wantsGuardedRTSPVideoToolbox ? Self.guardedRTSPRejection(error) : nil)
+            let cause = reason ?? (publisher.isRunning ? "stalled" : "exited")
+            // Only attribute failure to the decoder while its own private publisher is healthy.
+            if audienceUsesVideoToolbox, let input, input === audienceHardwareInput {
+                audienceNeedsSoftware = true
+                log.record("audience.publisher.software-retry", ["reason": cause])
+            }
+            log.record("audience.restart", ["reason": cause, "failures": audienceFailures + 1,
+                                            "holding": holding, "error": String(error.suffix(300))])
+            publisher.stop(timeout: reason == nil ? 2 : 0)
+            audiencePublisher = nil
+        }
+        guard !wantsAudienceVideoToolbox || input != nil else { return }
+        audienceFailures += 1
+        nextAudienceRetry = Date().addingTimeInterval(min(10, pow(1.6, Double(audienceFailures))))
+        try? launchAudience()
+    }
     private func confirmFirstVideoFrame(from publisher: ManagedChild) async {
         await acquireOperation()
         defer { releaseOperation() }
@@ -930,20 +994,7 @@ public actor MediaRuntime {
         let audienceStalled = Date().timeIntervalSince(audienceFrame ?? audienceStartedAt) > (audienceUsesVideoToolbox && audienceFrame == nil ? 6 : 12)
         if !replacingSource, sharing, mediaServer?.isRunning == true,
            (audiencePublisher?.isRunning != true || audienceStalled), Date() >= nextAudienceRetry {
-            let input = wantsAudienceVideoToolbox ? freshPrivatePublisher : nil
-            if let publisher = audiencePublisher {
-                // Only attribute failure to the decoder while its own private publisher is healthy.
-                if audienceUsesVideoToolbox, let input, input === audienceHardwareInput {
-                    audienceNeedsSoftware = true
-                    log.record("audience.publisher.software-retry")
-                }
-                log.record("audience.restart", ["reason": publisher.isRunning ? "stalled" : "exited", "failures": audienceFailures + 1,
-                                                "holding": holding, "error": String(publisher.recentError.suffix(300))])
-                publisher.stop(); audiencePublisher = nil
-            }
-            guard !wantsAudienceVideoToolbox || input != nil else { return problem }
-            audienceFailures += 1; nextAudienceRetry = Date().addingTimeInterval(min(10, pow(1.6, Double(audienceFailures))))
-            try? launchAudience()
+            restartAudience()
         }
         return problem
     }

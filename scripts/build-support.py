@@ -26,6 +26,8 @@ OUTPUTS = ("bin/ffmpeg", "bin/ffprobe", "bin/mediamtx", "opus/lib/libopus.a",
            "sources/ffmpeg-9.0.2/libswscale/libswscale.a", "sources/ffmpeg-9.0.2/libswresample/libswresample.a",
            "sources/ffmpeg-9.0.2/libavutil/libavutil.a", "sources/ffmpeg-9.0.2/libavutil/avconfig.h",
            "sources/ffmpeg-9.0.2/libavdevice/avfoundation.m", "sources/ffmpeg-9.0.2/fftools/ffmpeg_dec.c",
+           "sources/ffmpeg-9.0.2/libavcodec/avcodec.h", "sources/ffmpeg-9.0.2/libavcodec/options_table.h",
+           "sources/ffmpeg-9.0.2/libavcodec/videotoolbox.c",
            "sources/ffmpeg-9.0.2/fftools/ffmpeg.c",
            "licenses/FFmpeg-build-configuration.txt",
            "licenses/FFmpeg-LGPL-2.1.txt", "licenses/Opus-BSD.txt", "licenses/MediaMTX-MIT.txt")

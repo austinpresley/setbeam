@@ -17,6 +17,7 @@ public final class ManagedChild: @unchecked Sendable {
 
     public init(name: String, executable: URL, arguments: [String], directory: URL, onOutput: (@Sendable (Data) -> Void)? = nil,
                 standardInput: FileHandle? = nil, onFirstVideoFrame: (@Sendable (ManagedChild) -> Void)? = nil,
+                onErrorOutput: (@Sendable (ManagedChild) -> Void)? = nil,
                 readLargeOutput: Bool = false) throws {
         self.name = name
         var actions: posix_spawn_file_actions_t?
@@ -65,7 +66,9 @@ public final class ManagedChild: @unchecked Sendable {
         errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil; return }
-            self?.consumeError(String(decoding: data, as: UTF8.self))
+            guard let self else { return }
+            self.consumeError(String(decoding: data, as: UTF8.self))
+            onErrorOutput?(self)
         }
     }
 

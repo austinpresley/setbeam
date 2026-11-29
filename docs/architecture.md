@@ -98,6 +98,23 @@ Dimensions and the bitrate allowance stay unchanged. The sample uses this same a
 every source. Observed `live` metadata
 must satisfy this browser contract before the audience output is ready.
 
+Generic RTSP uses software audience decoding by default.
+`SETBEAM_EXPERIMENTAL_RTSP_VIDEOTOOLBOX=1` enables direct VideoToolbox
+decoding for the audience publisher reading the private relay. The bundled
+helper checks the active H.264 or HEVC SPS on each picture. It requires
+progressive 8-bit 4:2:0, explicit square pixels, and limited-range BT.709.
+Decoded frame metadata and VideoToolbox's video-range NV12 buffer must
+agree. The encoder keeps the cadence filter's time base so two selected
+pictures cannot collapse into one nominal encoder tick.
+
+A format rejection triggers an immediate software retry while the same
+private publisher is healthy. The watchdog handles other exits and stalls
+and can choose software under the same health condition. A software retry
+keeps that decoder for the selected source until source replacement or a
+new monitoring session. The audience revision advances so existing tabs can
+reconnect on the same link while the private monitor keeps playing. Camera
+and computer-display feeds use the same guard.
+
 The separate bundled `setbeam-preview` helper links the pinned FFmpeg libraries
 and decodes the private local RTSP relay once. A versioned, bounded pipe carries
 NV12 video and stereo Float32 PCM with source presentation timestamps. The

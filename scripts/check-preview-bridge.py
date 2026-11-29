@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory(prefix="Setbeam-preview-check-") as temporary:
     address = f"rtsp://127.0.0.1:{port}/source"
     config = Path(temporary) / "mediamtx.json"
     config.write_text(json.dumps(dict(logLevel="error", rtspAddress=f"127.0.0.1:{port}", rtspTransports=["tcp"], rtspEncryption="no",
-        rtmp=False, hls=False, webrtc=False, srt=False, paths=dict(source={}))))
+        rtmp=False, hls=False, webrtc=False, srt=False, moq=False, paths=dict(source={}))))
     server = subprocess.Popen([str(tools / "mediamtx"), str(config)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=temporary)
     sender = None
     try:
