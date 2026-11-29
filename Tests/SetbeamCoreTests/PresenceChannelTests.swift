@@ -322,7 +322,7 @@ final class PresenceChannelTests: XCTestCase {
     func testReplacingTheListenerRetiresPresenceButKeepsThePass() async throws {
         let (socket, number) = try await participant("Ana")
         defer { socket.close() }
-        _ = try await host.start(address: "127.0.0.1", port: NetworkAddress.freeTCPPort())
+        _ = try await host.start(address: "127.0.0.1")
         XCTAssertTrue(host.viewers.contains { $0.number == number && !$0.pointing })
         while await socket.receive(timeout: 1) != nil {}
         XCTAssertTrue(socket.closed)
