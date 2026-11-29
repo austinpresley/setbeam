@@ -280,8 +280,8 @@ public actor MediaRuntime {
          "-f", "h264", "-framerate", String(frameRate), "-i", "pipe:0"]
     }
     private var commonFFmpegArguments: [String] {
-        // FFmpeg can wait a full report interval twice before first positive video progress.
-        ["-nostdin", "-hide_banner", "-loglevel", "warning", "-progress", "pipe:1", "-stats_period", "0.2"]
+        // The bundled FFmpeg uses a shorter interval until its first positive video report.
+        ["-nostdin", "-hide_banner", "-loglevel", "warning", "-progress", "pipe:1", "-stats_period", "1"]
     }
     private func publisherURL(_ path: String) -> String { "rtsp://publisher:\(publisherPassword)@127.0.0.1:\(rtspPort)/\(path)" }
     private func publishArguments(_ path: String) -> [String] { ["-f", "rtsp", "-rtsp_transport", "tcp", publisherURL(path)] }

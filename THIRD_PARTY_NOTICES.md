@@ -32,6 +32,10 @@ To rebuild the runtime, use this repository's `scripts/build-runtime.sh`. Source
 
 Setbeam applies the bundled `patch-avfoundation.py` to FFmpeg's LGPL AVFoundation adapter. It adds exact video/audio device identity options, failing when the selected device is missing rather than selecting a different device. The unmodified archive, patch script, and build script reproduce the modified helper. Keep the build script, `build-support.py`, and patch script together under a `scripts` directory when rebuilding from the bundled source materials.
 
+The bundled `patch-video-progress.py` reports video startup sooner when the
+FFmpeg command requests a progress stream. After the first positive video
+report, FFmpeg uses the requested reporting interval.
+
 The demonstration portrait is a generated fictional image, not camera-test evidence. Its prompt and generation method are in `Fixtures/sample-image-notes.txt`. The bundled MP4 contains H.264 video and a generated test tone; the holding MP4 uses a plain background and silence. Apple frameworks are supplied by macOS.
 
 ## Android TV receiver
