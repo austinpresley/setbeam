@@ -183,6 +183,13 @@ final class WebRtcPlayer implements ReceiverController.Player {
 
     boolean hasRendered(int generation) { return lastFrameAt(generation) > 0; }
 
+    /** Control thread. Consumes the wakeup and checks that its picture and peer still belong to us. */
+    int takeFreshSwap(PictureView picture) {
+        int generation = picture.takeFreshSwap();
+        Peer peer = current;
+        return view == picture && peer != null && peer.live() && peer.generation == generation ? generation : 0;
+    }
+
     @Override public boolean negotiating(int generation) {
         Peer peer = current;
         return peer != null && peer.generation == generation && !peer.negotiated;

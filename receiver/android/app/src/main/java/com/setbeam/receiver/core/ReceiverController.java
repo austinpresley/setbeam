@@ -214,6 +214,11 @@ public final class ReceiverController {
         reconcile();
     }
 
+    /** Fresh swap evidence can update presentation and playing health before the next tick. */
+    public void playerRendered(int generation) {
+        if (running && generation == playerGeneration && framesFresh(loop.now())) reconcile();
+    }
+
     public void tick() {
         tickScheduled = false;
         if (!running) return;

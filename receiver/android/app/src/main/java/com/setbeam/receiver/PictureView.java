@@ -88,14 +88,15 @@ public final class PictureView extends SurfaceView implements SurfaceHolder.Call
     public PictureView(Context context) { super(context); }
     public PictureView(Context context, AttributeSet attrs) { super(context, attrs); }
 
-    public void init(EglBase.Context egl, Listener listener) {
+    public void init(EglBase.Context egl, Listener listener, Runnable onFreshSwap) {
         this.listener = listener;
         renderer.init(egl, EglBase.CONFIG_PLAIN, new GlRectDrawer());
         renderer.pauseVideo();
         renderer.addRenderListener(ignored -> {
             // The pinned EglBase discards eglSwapBuffers's boolean result. Its EGL error is
             // still on this thread when the listener runs.
-            if (EGL14.eglGetError() == EGL14.EGL_SUCCESS) rendered.swapped(drawnFrameNs, SystemClock.elapsedRealtimeNanos());
+            if (EGL14.eglGetError() == EGL14.EGL_SUCCESS
+                    && rendered.swapped(drawnFrameNs, SystemClock.elapsedRealtimeNanos())) onFreshSwap.run();
         });
         getHolder().addCallback(this);
         initialized = true;
@@ -160,4 +161,5 @@ public final class PictureView extends SurfaceView implements SurfaceHolder.Call
     int bufferHeight() { return bufferHeight; }
     long renderedFrames(int generation) { return rendered.count(generation); }
     long lastFrameAt(int generation) { return rendered.lastFrameAt(generation); }
+    int takeFreshSwap() { return rendered.takeFreshSwap(SystemClock.elapsedRealtimeNanos()); }
 }

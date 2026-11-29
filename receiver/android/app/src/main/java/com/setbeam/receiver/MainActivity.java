@@ -148,7 +148,7 @@ public final class MainActivity extends Activity implements PairingChanges.Recei
         video.init(player.eglContext(), (width, height) -> {
             frame.setPicture(width, height);
             requestDisplayMode(width, height);
-        });
+        }, () -> control.post(() -> controller.playerRendered(player.takeFreshSwap(video))));
         player.attach(video);
 
         discovery = new Discovery(this, settings, () -> control.post(() -> controller.nudge()));
