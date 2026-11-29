@@ -14,10 +14,12 @@ final class SharingMemorySoakTests: XCTestCase {
             throw XCTSkip("Opt in with SETBEAM_MEMORY_SOAK_SECONDS=1800, from 30 seconds to 4 hours.")
         }
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let tools = root.appendingPathComponent("Vendor/bin")
-        let fixtures = environment["SETBEAM_MEMORY_FIXTURES"].map { URL(fileURLWithPath: $0) } ?? root.appendingPathComponent("Fixtures")
+        let tools = environment["SETBEAM_TEST_TOOLS"].map { URL(fileURLWithPath: $0) } ?? root.appendingPathComponent("Vendor/bin")
+        let fixtures = (environment["SETBEAM_MEMORY_FIXTURES"] ?? environment["SETBEAM_TEST_FIXTURES"])
+            .map { URL(fileURLWithPath: $0) } ?? root.appendingPathComponent("Fixtures")
         let runtime = MediaRuntime(paths: RuntimePaths(tools: tools, fixtures: fixtures))
-        let player = NativePreview(), outgoing = NativePreview(audioEnabled: false, width: 480, frameRate: 8)
+        let player = NativePreview(tools: tools)
+        let outgoing = NativePreview(audioEnabled: false, width: 480, frameRate: 8, tools: tools)
         let gateway = ViewerGateway(assets: AppAssets.viewerAssets)
         defer { if let path = environment["SETBEAM_MEMORY_CONTROL"] { try? FileManager.default.removeItem(atPath: path) } }
         let app = NSApplication.shared
