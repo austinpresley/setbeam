@@ -93,7 +93,8 @@ public final class MainActivity extends Activity implements PairingChanges.Recei
 
     private final Runnable refreshDiagnostics = new Runnable() {
         @Override public void run() {
-            if (showDiagnostics && player != null) player.collect(snapshot -> main.post(() -> renderDiagnostics(snapshot)));
+            if (!showDiagnostics) return;
+            player.collect(snapshot -> main.post(() -> renderDiagnostics(snapshot)));
             main.postDelayed(this, 1000);
         }
     };
@@ -228,8 +229,6 @@ public final class MainActivity extends Activity implements PairingChanges.Recei
         discovery.start();
         watchNetwork(true);
         control.post(() -> controller.start(host));
-        main.removeCallbacks(refreshDiagnostics);
-        main.post(refreshDiagnostics);
     }
 
     @Override protected void onStop() {
@@ -239,7 +238,6 @@ public final class MainActivity extends Activity implements PairingChanges.Recei
         hideChat();
         chatToasts.removeAllViews();
         setDiagnostics(false);
-        main.removeCallbacks(refreshDiagnostics);
         watchNetwork(false);
         discovery.stop();
         control.post(() -> controller.stop());
@@ -416,13 +414,14 @@ public final class MainActivity extends Activity implements PairingChanges.Recei
     private void setDiagnostics(boolean visible) {
         if (visible) hideChat();
         showDiagnostics = visible;
+        main.removeCallbacks(refreshDiagnostics);
         diagnosticsPanel.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (visible) {
             updateCardInteraction();
             diagnostics.setText(R.string.connection_info);
             diagnosticsPanel.scrollTo(0, 0);
             diagnosticsPanel.requestFocus();
-            if (player != null) player.collect(snapshot -> main.post(() -> renderDiagnostics(snapshot)));
+            refreshDiagnostics.run();
         } else restorePlaybackFocus();
     }
 
