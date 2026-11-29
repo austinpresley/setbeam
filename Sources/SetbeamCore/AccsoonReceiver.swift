@@ -564,6 +564,17 @@ struct AccsoonRTMSAssembler {
         var parts: [Int: Data] = [:]
         var bytes = 0
         var complete: Data?
+
+        mutating func append(_ fragment: Data, at index: Int) -> Bool {
+            parts[index] = fragment
+            bytes += fragment.count
+            guard parts.count == count else { return false }
+            var data = Data(capacity: bytes)
+            for part in 0..<count { data.append(parts[part]!) }
+            parts.removeAll()
+            complete = data
+            return true
+        }
     }
     private struct Stream {
         var next: UInt32
@@ -572,6 +583,18 @@ struct AccsoonRTMSAssembler {
         // Derive the deadline from the messages still waiting. A busy stream can
         // always have a newer partial message while each older gap recovers.
         var gapBegan: Double? { messages.values.lazy.map(\.began).min() }
+
+        mutating func drainCompleted(for key: AccsoonRTMSStream, bytes: inout Int) -> [Complete] {
+            var result: [Complete] = []
+            while let complete = messages[next]?.complete {
+                bytes -= complete.count
+                result.append(Complete(stream: key, data: complete))
+                messages.removeValue(forKey: next)
+                acknowledged = next
+                next &+= 1
+            }
+            return result
+        }
     }
     private var streams: [AccsoonRTMSStream: Stream] = [:]
     private let maximumBytes: Int
@@ -592,32 +615,29 @@ struct AccsoonRTMSAssembler {
         guard data.count >= 24, let id = data.u32LE(16), let count = data.u16LE(20), let index = data.u16LE(22),
               count > 0, count <= 4_096, index < count, data.count > 24 else { return [] }
         let key = AccsoonRTMSStream(stream: data[12], substream: data[13])
-        guard streams[key] != nil || streams.count < 16 else { return [] }
-        var stream = streams[key] ?? Stream(next: id)
-        let distance = Int32(bitPattern: id &- stream.next)
+        let next = streams[key]?.next
+        guard next != nil || streams.count < 16 else { return [] }
+        let distance = Int32(bitPattern: id &- (next ?? id))
         guard distance >= 0 else { return [] }
         guard distance < 128 else { throw SetbeamError.unavailable("The Accsoon connection lost too many video messages. Reconnect to the transmitter.") }
-        var message = stream.messages[id] ?? Message(count: Int(count), began: now)
-        guard message.count == Int(count), message.complete == nil, message.parts[Int(index)] == nil else { return [] }
-        let fragment = Data(data.dropFirst(24))
-        guard message.bytes + fragment.count <= 8 * 1_024 * 1_024, bytes + fragment.count <= maximumBytes else {
+        var messageBytes = 0
+        if let message = streams[key]?.messages[id] {
+            guard message.count == Int(count), message.complete == nil, message.parts[Int(index)] == nil else { return [] }
+            messageBytes = message.bytes
+        }
+        let fragmentBytes = data.count - 24
+        guard messageBytes + fragmentBytes <= 8 * 1_024 * 1_024, bytes + fragmentBytes <= maximumBytes else {
             throw SetbeamError.unavailable("The Accsoon picture exceeded its receive limit. Reconnect to the transmitter.")
         }
-        message.parts[Int(index)] = fragment; message.bytes += fragment.count; bytes += fragment.count
-        if message.parts.count == message.count {
-            var complete = Data(capacity: message.bytes)
-            for part in 0..<message.count { complete.append(message.parts[part]!) }
-            message.parts.removeAll(); message.complete = complete
-        }
-        stream.messages[id] = message
-        var result: [Complete] = []
-        while let complete = stream.messages[stream.next]?.complete {
-            bytes -= complete.count
-            result.append(Complete(stream: key, data: complete)); stream.messages.removeValue(forKey: stream.next)
-            stream.acknowledged = stream.next; stream.next &+= 1
-        }
-        streams[key] = stream
-        return result
+
+        // Insert only after validation and mutate through the dictionaries so
+        // appending a fragment does not copy the accumulated messages or parts.
+        let completed = streams[key, default: Stream(next: id)]
+            .messages[id, default: Message(count: Int(count), began: now)]
+            .append(Data(data.dropFirst(24)), at: Int(index))
+        bytes += fragmentBytes
+        guard completed, distance == 0 else { return [] }
+        return streams[key]!.drainCompleted(for: key, bytes: &bytes)
     }
 
     func hasExpiredGap(now: Double) -> Bool {

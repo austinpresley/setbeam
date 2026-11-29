@@ -83,6 +83,89 @@ final class AccsoonReceiverTests: XCTestCase {
         XCTAssertEqual(next.map(\.data), [Data([1, 2, 3, 4])])
     }
 
+    func testRejectedFragmentsPreserveTheGapQueuedMessagesAndByteBudget() throws {
+        var assembler = AccsoonRTMSAssembler(maximumBytes: 6)
+        _ = try assembler.receive(fragment(id: 10, bytes: [10]), now: 0)
+        _ = try assembler.receive(fragment(id: 11, count: 2, index: 1, bytes: [3, 4]), now: 1)
+        _ = try assembler.receive(fragment(id: 12, bytes: [5, 6]), now: 1.01)
+
+        XCTAssertTrue(try assembler.receive(fragment(id: 11, count: 2, index: 1, bytes: [9, 9, 9]), now: 2).isEmpty)
+        XCTAssertTrue(try assembler.receive(fragment(id: 11, count: 3, bytes: [9, 9, 9]), now: 2).isEmpty)
+        XCTAssertTrue(try assembler.receive(fragment(id: 12, bytes: [9, 9, 9]), now: 2).isEmpty)
+        XCTAssertThrowsError(try assembler.receive(fragment(id: 11, count: 2, bytes: [1, 2, 9]), now: 3))
+        XCTAssertEqual(assembler.acknowledgements.map(\.message), [10])
+        let missing = try XCTUnwrap(assembler.missingFragments(now: 3).first?.messages)
+        XCTAssertEqual(missing.map(\.id), [11])
+        XCTAssertEqual(missing.map(\.indices), [[0]])
+        XCTAssertTrue(assembler.hasExpiredGap(now: 4.01))
+
+        let complete = try assembler.receive(fragment(id: 11, count: 2, bytes: [1, 2]), now: 4.01)
+        XCTAssertEqual(complete.map(\.data), [Data([1, 2, 3, 4]), Data([5, 6])])
+        XCTAssertEqual(assembler.acknowledgements.map(\.message), [12])
+        XCTAssertTrue(assembler.missingFragments(now: 5).isEmpty)
+        let next = try assembler.receive(fragment(id: 13, bytes: [1, 2, 3, 4, 5, 6]), now: 5)
+        XCTAssertEqual(next.map(\.data), [Data([1, 2, 3, 4, 5, 6])])
+    }
+
+    func testRejectedFirstFragmentsDoNotRegisterStreams() throws {
+        var assembler = AccsoonRTMSAssembler(maximumBytes: 1)
+        for substream: UInt8 in 0..<16 {
+            XCTAssertThrowsError(try assembler.receive(fragment(id: 20, substream: substream, bytes: [1, 2]), now: 0))
+        }
+        XCTAssertFalse(assembler.hasExpiredGap(now: 4))
+
+        for substream: UInt8 in 1...16 {
+            let complete = try assembler.receive(fragment(id: 10, substream: substream, bytes: [substream]), now: 4)
+            XCTAssertEqual(complete.map(\.stream), [AccsoonRTMSStream(stream: 1, substream: substream)])
+            XCTAssertEqual(complete.map(\.data), [Data([substream])])
+        }
+        XCTAssertTrue(try assembler.receive(fragment(id: 10, bytes: [0]), now: 4).isEmpty)
+        XCTAssertEqual(assembler.acknowledgements.count, 16)
+    }
+
+    func testMessageLimitAllowsAnExactSizeRetry() throws {
+        let limit = 8 * 1_024 * 1_024
+        var assembler = AccsoonRTMSAssembler()
+        var first = fragment(id: 10, count: 2, bytes: [])
+        first.append(Data(repeating: 0x55, count: limit - 1))
+        XCTAssertTrue(try assembler.receive(first, now: 0).isEmpty)
+        XCTAssertThrowsError(try assembler.receive(fragment(id: 10, count: 2, index: 1, bytes: [0x77, 0x88]), now: 0.1))
+        let repaired = try assembler.receive(fragment(id: 10, count: 2, index: 1, bytes: [0x66]), now: 0.2)
+        var expected = Data(repeating: 0x55, count: limit - 1)
+        expected.append(0x66)
+        XCTAssertEqual(try XCTUnwrap(repaired.first?.data), expected)
+        XCTAssertEqual(assembler.acknowledgements.map(\.message), [10])
+    }
+
+    func testFragmentAndRetransmissionBoundsAcrossMessageIDWrap() throws {
+        var assembler = AccsoonRTMSAssembler()
+        XCTAssertTrue(try assembler.receive(fragment(id: .max, count: 4_097, bytes: [1]), now: 0).isEmpty)
+        XCTAssertTrue(try assembler.receive(fragment(id: .max, count: 4_096, index: 4_095, bytes: [1]), now: 0).isEmpty)
+        XCTAssertTrue(try assembler.receive(fragment(id: 126, bytes: [2]), now: 0.01).isEmpty)
+        XCTAssertThrowsError(try assembler.receive(fragment(id: 127, bytes: [3]), now: 0.02))
+        XCTAssertTrue(assembler.acknowledgements.isEmpty)
+        XCTAssertTrue(assembler.missingFragments(now: 0.049).isEmpty)
+        let missing = try XCTUnwrap(assembler.missingFragments(now: 0.05).first?.messages)
+        XCTAssertEqual(missing.map(\.id), [UInt32.max, 0, 1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(missing.first?.indices, (0..<128).map { UInt16($0) })
+        XCTAssertTrue(missing.dropFirst().allSatisfy { $0.indices.isEmpty })
+    }
+
+    func testCopiesAssembleIndependentlyAndAcknowledgeAcrossMessageIDWrap() throws {
+        var assembler = AccsoonRTMSAssembler()
+        _ = try assembler.receive(fragment(id: .max, count: 2, index: 1, bytes: [2]), now: 0)
+        _ = try assembler.receive(fragment(id: 0, bytes: [3]), now: 0.01)
+        var copy = assembler
+        let complete = try assembler.receive(fragment(id: .max, count: 2, bytes: [1]), now: 0.02)
+        XCTAssertEqual(complete.map(\.data), [Data([1, 2]), Data([3])])
+        XCTAssertEqual(assembler.acknowledgements.map(\.message), [0])
+        XCTAssertTrue(copy.acknowledgements.isEmpty)
+
+        let copyComplete = try copy.receive(fragment(id: .max, count: 2, bytes: [4]), now: 0.03)
+        XCTAssertEqual(copyComplete.map(\.data), [Data([4, 2]), Data([3])])
+        XCTAssertEqual(copy.acknowledgements.map(\.message), [0])
+    }
+
     func testMalformedFragmentsAndHeadersDoNotBecomeMedia() throws {
         var assembler = AccsoonRTMSAssembler()
         XCTAssertTrue(try assembler.receive(fragment(id: 1, count: 0, bytes: [1]), now: 0).isEmpty)
@@ -184,8 +267,8 @@ final class AccsoonReceiverTests: XCTestCase {
         XCTAssertEqual(packets.reduce(into: Data()) { $0.append($1.dropFirst(16)) }, raw)
     }
 
-    private func fragment(id: UInt32, count: UInt16 = 1, index: UInt16 = 0, bytes: [UInt8]) -> Data {
-        var data = Data(repeating: 0, count: 24); data[12] = 1
+    private func fragment(id: UInt32, count: UInt16 = 1, index: UInt16 = 0, substream: UInt8 = 0, bytes: [UInt8]) -> Data {
+        var data = Data(repeating: 0, count: 24); data[12] = 1; data[13] = substream
         put(id, into: &data, at: 16); put(count, into: &data, at: 20); put(index, into: &data, at: 22)
         data.append(contentsOf: bytes); return data
     }
