@@ -611,7 +611,8 @@
     send('heartbeat', post(body), response => {
       if (response.status === 404) expire();
       else if (response.ok) {
-        if (!admission(response.body?.admission)) chat?.activity(response.body?.chatLastID);
+        const state = response.body?.admission;
+        if (!admission(state) && state === 'admitted') chat?.activity(response.body.chatLastID, response.body.chatVersion);
       }
     }, undefined, () => { if (heartbeatAgain) heartbeat(); });
   }

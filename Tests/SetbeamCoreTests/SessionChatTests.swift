@@ -173,8 +173,9 @@ final class ChatGatewayTests: XCTestCase {
         let port = try await host.start(address: "127.0.0.1")
         defer { host.stop() }
         let base = "http://127.0.0.1:\(port)"
-        func call(_ suffix: String, pass: String? = nil, version: String? = nil, body: [String: Any]? = nil) async throws -> (Int, Data) {
-            var request = URLRequest(url: URL(string: base + "/s/\(token)/" + suffix)!)
+        func call(_ suffix: String, pass: String? = nil, version: String? = nil,
+                  body: [String: Any]? = nil, shareToken: String? = nil) async throws -> (Int, Data) {
+            var request = URLRequest(url: URL(string: base + "/s/\(shareToken ?? token)/" + suffix)!)
             request.setValue(pass, forHTTPHeaderField: "X-Setbeam-Pass")
             request.setValue(version, forHTTPHeaderField: "X-Setbeam-Chat-Version")
             if let body {
@@ -197,10 +198,25 @@ final class ChatGatewayTests: XCTestCase {
             XCTAssertEqual(status, 200)
             return try JSONDecoder().decode(Snapshot.self, from: data)
         }
+        func heartbeat(_ pass: String, admission: String = "admitted", version: String? = nil,
+                       lastID: Int? = nil, shareToken: String? = nil) async throws {
+            let (status, data) = try await call("heartbeat", body: ["pass": pass], shareToken: shareToken)
+            XCTAssertEqual(status, 200)
+            let response = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(response["admission"] as? String, admission)
+            XCTAssertEqual(response["chatVersion"] as? String, version)
+            XCTAssertEqual(response["chatLastID"] as? Int, lastID)
+        }
         let (pass, number) = try await join("Browser")
         let (otherPass, otherNumber) = try await join("Other")
+        let (declinedPass, declinedNumber) = try await join("Declined")
         XCTAssertTrue(host.approve(number: number))
+        XCTAssertTrue(host.decline(number: declinedNumber))
         let empty = try await snapshot(pass)
+        try await heartbeat(pass, version: empty.version, lastID: 0)
+        try await heartbeat(otherPass, admission: "pending")
+        try await heartbeat(declinedPass, admission: "declined")
+        try await heartbeat(String(repeating: "f", count: 48), admission: "unknown")
         let requestID = UUID().uuidString
         let start = Date(timeIntervalSince1970: 100)
         try host.lock.withLock {
@@ -212,6 +228,11 @@ final class ChatGatewayTests: XCTestCase {
             }
         }
         let first = try await snapshot(pass)
+        try await heartbeat(pass, version: first.version, lastID: 100)
+        let (_, publicState) = try await call("state.json")
+        let state = try XCTUnwrap(JSONSerialization.jsonObject(with: publicState) as? [String: Any])
+        XCTAssertNil(state["chatVersion"])
+        XCTAssertNil(state["chatLastID"])
         let (legacyStatus, legacyHistory) = try await call("chat", pass: pass)
         XCTAssertEqual(legacyStatus, 200)
         XCTAssertEqual(try JSONDecoder().decode([ChatMessage].self, from: legacyHistory), first.messages)
@@ -227,6 +248,7 @@ final class ChatGatewayTests: XCTestCase {
         let other = try await snapshot(otherPass, first.version)
         XCTAssertNotEqual(other.version, first.version)
         XCTAssertEqual(other.messages.first?.ownMessage, false)
+        try await heartbeat(otherPass, version: other.version, lastID: 100)
 
         func react(_ pass: String, _ reaction: ChatReaction) async throws {
             let result = try await call("chat", pass: pass, body: ["action": "react", "id": 1, "reaction": reaction.rawValue])
@@ -242,6 +264,8 @@ final class ChatGatewayTests: XCTestCase {
         try await react(otherPass, .heart)
         let swapped = try await snapshot(pass, reacted.version)
         let otherSwapped = try await snapshot(otherPass, otherReacted.version)
+        try await heartbeat(pass, version: swapped.version, lastID: 100)
+        try await heartbeat(otherPass, version: otherSwapped.version, lastID: 100)
         let before = try XCTUnwrap(reacted.messages.first)
         let after = try XCTUnwrap(swapped.messages.first)
         XCTAssertEqual(after.reactions.map(\.count), before.reactions.map(\.count))
@@ -269,26 +293,43 @@ final class ChatGatewayTests: XCTestCase {
         host.removeChat(id: 100, token: token)
         let removed = try await snapshot(pass, swapped.version)
         XCTAssertEqual(removed.messages.last?.id, 99)
+        try await heartbeat(pass, version: removed.version, lastID: 100)
         host.setChatFramePermission(true)
         try host.postChat(text: "New frame", replyTo: nil, frame: SessionChatTests.jpeg(), revision: 7,
                           token: token, name: "DigiTech", color: .orange, requestID: UUID().uuidString)
         let newFrame = try await snapshot(pass, removed.version)
         XCTAssertEqual(newFrame.messages.last?.id, 101)
         XCTAssertEqual(newFrame.messages.first?.hasFrame, false)
+        try await heartbeat(pass, version: newFrame.version, lastID: 101)
+
+        session.state = .holding
+        host.update(session)
+        let (postStatus, _) = try await call("chat", pass: otherPass, body: ["action": "post", "text": "Other viewer",
+                                                                          "requestID": UUID().uuidString])
+        XCTAssertEqual(postStatus, 200)
+        let posted = try await snapshot(pass, newFrame.version)
+        XCTAssertEqual(posted.messages.last?.text, "Other viewer")
+        try await heartbeat(pass, version: posted.version, lastID: 102)
 
         session.state = .stopped
         host.update(session)
-        let stopped = try await call("chat", pass: pass, version: newFrame.version)
+        try await heartbeat(pass)
+        let stopped = try await call("chat", pass: pass, version: posted.version)
         XCTAssertEqual(stopped.0, 403)
         session.state = .live
         host.update(session)
         let reset = try await snapshot(pass, empty.version)
         XCTAssertTrue(reset.messages.isEmpty)
         XCTAssertNotEqual(reset.version, empty.version)
+        try await heartbeat(pass, version: reset.version, lastID: 0)
 
         XCTAssertTrue(host.remove(number: number))
+        try await heartbeat(pass, admission: "removed")
         let revoked = try await call("chat", pass: pass, version: reset.version)
         XCTAssertEqual(revoked.0, 403)
+        session.token = UUID().uuidString
+        host.update(session)
+        try await heartbeat(otherPass, admission: "unknown", shareToken: session.token)
     }
 
     func testChatAuthorizationHoldRevisionRemovalAndLinkRotation() async throws {

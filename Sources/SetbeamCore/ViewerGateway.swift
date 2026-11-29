@@ -619,7 +619,10 @@ public final class ViewerGateway: @unchecked Sendable {
                 let record = ledger.heartbeat(pass, playing: playing, health: health, revision: revision, name: name,
                     color: PointerColor.validated(data["color"]), mobile: mobile, local: local, now: now, measurements: measurements)
                 var response: [String: Any] = ["ok": record != nil, "admission": record?.admission.rawValue ?? "unknown"]
-                if record?.admission == .admitted { response["chatLastID"] = chat.lastMessageID }
+                if record?.admission == .admitted, session.state != .stopped {
+                    response["chatLastID"] = chat.lastMessageID
+                    response["chatVersion"] = chatVersion(token: session.token, pass: pass)
+                }
                 return response
             }
             sendJSON(connection, response); return

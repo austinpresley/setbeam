@@ -137,7 +137,7 @@ extension ViewerGateway {
 
     // The caller holds the lock and has checked admission. Scope the revision to the
     // share and pass, since each participant receives their own history projection.
-    private func chatVersion(token: String, pass: String) -> String {
+    func chatVersion(token: String, pass: String) -> String {
         var hash = Hasher()
         hash.combine(token)
         hash.combine(pass)

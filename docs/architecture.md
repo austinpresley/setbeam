@@ -441,6 +441,14 @@ Austin's 2026-11-10 chat request narrows read-only viewer access to media. Admit
 
 SessionChat keeps 100 plain-text messages, 1,200 characters per message, at most eight JPEGs of 128 KiB each and one emoji reaction per participant, capped at 128 participants per message. Replacing or removing your own reaction never adds a participant. Six reaction kinds are accepted. Message and reaction token budgets are separate, bounded per author. Legacy heart-like requests and heart counts remain compatible. The server projects own-message and selected-reaction flags for the authenticated participant, never from the display name. Replies reference message IDs. Older content and frames are evicted; removed viewers' existing messages remain until session end. Content lives in memory only and never enters SessionLog. The gateway authenticates every chat and frame request using the admitted pass. POST requires the page's exact Origin and JSON content type. Pending, refused and removed passes have no collaboration access. A new viewing token, Stop and Quit clear the store. Chat and frames use the existing plain HTTP LAN listener; both native and browser UI state that chat is not encrypted. The existing public state and SSE channel carry no chat content.
 
+An admitted heartbeat carries the same opaque, share- and pass-scoped version
+as a conditional chat history response. Closed browser chat fetches history
+when that version changes, including on reactions and removals. It checks
+every 15 seconds if the hint is missing or the last hint is at least 12
+seconds old. Older servers' message IDs can still prompt an immediate fetch.
+Opening chat refreshes immediately and checks every two seconds while open.
+Each history request independently checks admission.
+
 Browser attachments capture the actual displayed audience video to a bounded JPEG canvas, then preview it before Send. ImageIO checks JPEG type, dimensions, decoded pixel count and compressed size, and re-encodes without metadata. The native attachment uses the already-decoded outgoing preview, never MediaRuntime.saveFrame or the local relay. The gateway checks live audience state, a separate frame permission gate and the captured publisher revision before accepting an attachment. Hold/Resume requests and Stop close that gate immediately; source replacement and changed revisions invalidate attachments. Previously sent images remain in the conversation through Hold.
 
 SourceDisplayPointers owns a transparent nonactivating click-through panel on the selected display UUID's full NSScreen.frame. It runs in Setbeam's own process and is therefore excluded by the existing ScreenCaptureKit application filter. It starts off, is not saved, is limited to This Mac's screen, and hides during non-live audience output. Display changes, sleep and session deactivation reset it. The operator separately chooses pointers in native previews.

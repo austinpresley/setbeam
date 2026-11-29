@@ -10,6 +10,8 @@
     let admitted = false, active = false, suspended = false, live = false, revision = -1, open = false, posting = false;
     let pictureRevision, captureReady = false, attachment, replyTo, replyName, replyUnavailable = false, pendingSend, blockedPass, currentPass;
     let timer, generation = 0, pollFlight, pollAgain = false, history = [], historyVersion, historyKey = '', renderedHistoryKey = '';
+    let heartbeatVersion, heartbeatAt = 0;
+    const closedPollInterval = 15000, heartbeatFreshFor = 12000;
     let readThrough = 0, lastActivity = 0, pollProblem = '', actionNotice = '';
     // On a phone held upright the conversation fills the space below the picture, so it stays open there.
     const dockQuery = globalThis.matchMedia?.('(max-width:600px) and (orientation:portrait)');
@@ -22,11 +24,17 @@
       if (badge) { badge.hidden = !unread; text(badge, String(unread)); }
       toggle.setAttribute('aria-label', unread ? 'Open session chat, ' + unread + ' unread messages' : 'Open session chat');
     }
-    function activity(id) {
-      if (Number.isSafeInteger(id) && id > lastActivity) {
-        lastActivity = id;
-        if (admitted && !open) poll(true);
-      }
+    function activity(id, version) {
+      if (!admitted || !active || suspended) return;
+      const newPost = Number.isSafeInteger(id) && id > lastActivity;
+      if (newPost) lastActivity = id;
+      heartbeatVersion = typeof version === 'string' && version ? version : undefined;
+      heartbeatAt = performance.now();
+      if (open) return;
+      if (heartbeatVersion !== undefined) {
+        if (heartbeatVersion !== historyVersion || pollProblem) poll();
+        else if (!pollFlight && pendingSend) reconcileSend();
+      } else if (newPost) poll(true);
     }
     const rows = new Map(), blobs = new Map(), loadingFrames = new Map(), reactionWrites = new Map();
     function uuid() {
@@ -85,7 +93,10 @@
     }
     function schedulePoll() {
       clearInterval(timer);
-      if (admitted && active) timer = setInterval(poll, open ? 2000 : 5000);
+      if (!admitted || !active) return;
+      timer = open ? setInterval(poll, 2000) : setInterval(() => {
+        if (heartbeatVersion === undefined || performance.now() - heartbeatAt >= heartbeatFreshFor) poll();
+      }, closedPollInterval);
     }
     function show(value) {
       open = !!value && admitted && active; panel.hidden = !open;
@@ -97,7 +108,7 @@
     function endAccess() { blockedPass = currentPass; reset(); }
     function reset() {
       generation++; admitted = false; active = false; suspended = false; live = false; captureReady = false; posting = false;
-      pendingSend = undefined; pollFlight = undefined; pollAgain = false;
+      pendingSend = undefined; pollFlight = undefined; pollAgain = false; heartbeatVersion = undefined;
       show(false); toggle.hidden = true; dockedOpen = false; player.classList.toggle('chat-docked', false);
       rovingID=undefined;log.tabIndex=0;
       rows.clear(); log.replaceChildren(); blobs.forEach(URL.revokeObjectURL); blobs.clear(); loadingFrames.clear(); reactionWrites.clear();
@@ -411,7 +422,7 @@
     async function poll(force = false) {
       if (!admitted || !active || suspended) return;
       if (pollFlight) { pollAgain ||= force; return pollFlight; }
-      const epoch = generation;
+      const epoch = generation, versionAtStart = heartbeatVersion;
       pollFlight = (async () => {
         try {
           const result = await request('chat');
@@ -436,7 +447,10 @@
         } finally {
           if (epoch === generation) {
             pollFlight = undefined;
-            const again = pollAgain; pollAgain = false;
+            // A heartbeat can see a mutation after the history request took its snapshot.
+            const newerHint = !open && heartbeatVersion !== undefined && heartbeatVersion !== versionAtStart &&
+              heartbeatVersion !== historyVersion;
+            const again = pollAgain || newerHint; pollAgain = false;
             if (again) await poll();
             if (epoch === generation && pendingSend && !posting) await reconcileSend();
             if (epoch === generation) draftState();
@@ -546,6 +560,7 @@
     }
     dockQuery?.addEventListener?.('change', dock);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateUnread(); poll(true); } });
+    globalThis.addEventListener('online', () => poll(true));
     return {activity, update(next) {
       const pass = options.pass();
       if (currentPass !== pass) { reset(); currentPass = pass; blockedPass = undefined; }

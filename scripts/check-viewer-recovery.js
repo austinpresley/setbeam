@@ -133,7 +133,7 @@ function browser(options = {}) {
   }
   if (options.chat) context.SetbeamChat = {attach(viewer) {
     chatUpdates.viewer = viewer;
-    return {update(value) { chatUpdates.push(value); }, activity(value) { chatActivity.push(value); }};
+    return {update(value) { chatUpdates.push(value); }, activity(id, version) { chatActivity.push({id, version}); }};
   }};
   if (options.tabClaims) context.BroadcastChannel = class {
     postMessage(message) {
@@ -1044,7 +1044,7 @@ test('a timed-out config cannot replace the credentials from a later attempt', a
 test('pagehide cancels work and pageshow checks both state and the stored pass', async () => {
   const b = browser({eventSource: true, chat: true, wakeLock: true}); await b.settle(); await b.track(); await b.settle();
   await b.push({...b.state, sequence: 8});
-  const oldHeartbeat = b.defer('heartbeat', {admission: 'removed', chatLastID: 99});
+  const oldHeartbeat = b.defer('heartbeat', {admission: 'removed', chatLastID: 99, chatVersion: 'old-pass'});
   const oldState = b.defer('state.json', {...b.state, state: 'stopped', sequence: 9});
   b.listeners.visibilitychange(); await b.settle();
   b.listeners.pagehide();
@@ -1066,7 +1066,7 @@ test('pagehide cancels work and pageshow checks both state and the stored pass',
   assert.equal(b.readers.length, 2);
   assert.equal(b.sources.length, 2);
   assert.equal(b.chatUpdates.at(-1).suspended, false);
-  assert.equal(b.chatActivity.includes(99), false);
+  assert.equal(b.chatActivity.some(activity => activity.id === 99), false);
   assert.equal(b.el('state').textContent, 'Live feed');
 });
 
@@ -1082,16 +1082,22 @@ test('terminal links ignore online, page restore, tick, and click retries', asyn
 
 test('a newer heartbeat supersedes a timed-out one, and stale activity and admission are ignored', async () => {
   const b = browser({eventSource: true, chat: true}); await b.settle(); await b.push(); await b.track(); await b.settle();
-  const old = b.defer('heartbeat', {admission: 'unknown', chatLastID: 95});
+  const old = b.defer('heartbeat', {admission: 'unknown', chatLastID: 95, chatVersion: 'timed-out'});
   await b.tick(3000);
   b.frame(); await b.tick(2000);
   assert.equal(b.count('heartbeat'), 3, 'only one heartbeat is in flight');
-  b.heartbeatResponse = {admission: 'admitted', chatLastID: 96};
+  b.heartbeatResponse = {admission: 'admitted', chatLastID: 96, chatVersion: 'current-pass'};
   b.frame(); await b.tick(3200);
   assert.equal(old.signal.aborted, true);
-  assert.equal(b.chatActivity.at(-1), 96);
+  assert.deepEqual(b.chatActivity.at(-1), {id: 96, version: 'current-pass'});
   await old.release();
-  assert.equal(b.chatActivity.includes(95), false);
+  assert.equal(b.chatActivity.some(activity => activity.id === 95), false);
+  b.heartbeatResponse = {admission: 'admitted', chatLastID: 97};
+  b.frame(); await b.tick(3000);
+  assert.deepEqual(b.chatActivity.at(-1), {id: 97, version: undefined});
+  b.heartbeatResponse = {admission: 'pending', chatLastID: 98, chatVersion: 'pending-pass'};
+  b.frame(); await b.tick(3000);
+  assert.equal(b.chatActivity.some(activity => activity.id === 98), false);
   assert.equal(b.readers[0].closed, false);
 });
 
