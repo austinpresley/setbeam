@@ -150,6 +150,15 @@ final class PreviewPlaybackTests: XCTestCase {
         XCTAssertLessThanOrEqual(PreviewPlaybackTiming.playoutDelay(for: frame), 0.04)
     }
 
+    func testOneShotTimerWakesImmediatelyWhenDuePictureExposesTimestampJump() {
+        var inbox = PreviewInbox()
+        inbox.append(video(10_000_000))
+        inbox.append(video(11_000_000))
+        XCTAssertFalse(PreviewPlaybackTiming.needsAnchor(inbox, anchored: true, clock: 10))
+        XCTAssertEqual(inbox.takeVideo(at: 10)?.seconds, 10)
+        XCTAssertEqual(PreviewPlaybackTiming.nextVideoWakeDelay(inbox, clock: 10), 0)
+    }
+
     @MainActor func testFailedHardwarePreviewRetriesInSoftwareForTheSameStream() async throws {
         let tools = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)

@@ -112,6 +112,8 @@ Core Video use the same aspect. A private, non-propagating pixel-buffer
 attachment carries the allocation lease into renderers. Each NativePreview has an eight-buffer
 ceiling shared across formats and decoder restarts.
 
+The native preview reads up to 64 KiB from a ready decoder pipe in one read.
+It returns available bytes immediately, even for a small or sparse picture.
 Pipe packet assembly, pixel copies and sample creation run outside the
 playback inbox lock. One pending picture on the UI handoff can be replaced
 by a newer one. AppKit layers subscribe directly to pictures. SwiftUI
@@ -123,7 +125,11 @@ window refits to the destination screen after
 a cross-display drag.
 
 Video and the AVSampleBufferRenderSynchronizer use the same media-to-host
-clock anchor. Bounded queues favor current playback. When the clock falls
+clock anchor. A muted preview wakes for incoming pictures and presentation
+deadlines. Unmuting restores the repeating scheduler that feeds audio. If
+muting changes the audio queue while a renderer call is in flight, that call's
+completion wakes the scheduler to finish the flush. Bounded queues favor
+current playback. When the clock falls
 behind or source timestamps jump, video reanchors to the newest picture.
 Queued and in-flight PCM is invalidated on reanchor or mute. Pending audio
 pauses until its renderer is flushed, while video keeps advancing. A busy

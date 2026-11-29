@@ -95,7 +95,7 @@ import SetbeamCore
         if frameRate > 0 { arguments += ["--fps", String(frameRate)] }
         do {
             decoder = try ManagedChild(name: "Native playback", executable: tools.appendingPathComponent("setbeam-preview"),
-                arguments: arguments, directory: directory, onOutput: { output.consume($0) })
+                arguments: arguments, directory: directory, onOutput: { output.consume($0) }, readLargeOutput: true)
         } catch { output.stop(); playback = nil; throw error }
         decoderGeneration = current
     }
@@ -228,7 +228,7 @@ private final class PreviewPlayback: @unchecked Sendable {
         pictures = PreviewPicturePool(allocations: allocations)
         synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
         timer = DispatchSource.makeTimerSource(queue: videoQueue)
-        if audioEnabled {
+        if audioEnabled && !muted {
             timer.schedule(deadline: .now(), repeating: .milliseconds(8), leeway: .milliseconds(1))
         } else {
             timer.schedule(deadline: .distantFuture)
@@ -252,7 +252,7 @@ private final class PreviewPlayback: @unchecked Sendable {
                 inbox.append(packet)
                 if epoch != inbox.audioEpoch { pauseAudioClock(); clearAudioStatus() }
                 // A new picture can change the deadline or require a new clock anchor.
-                if !audioEnabled, packet.kind == .video { timer.schedule(deadline: .now()) }
+                if (!audioEnabled || muted), packet.kind == .video { timer.schedule(deadline: .now()) }
             }
         } catch {
             lock.lock()
@@ -263,11 +263,16 @@ private final class PreviewPlayback: @unchecked Sendable {
 
     func setMuted(_ value: Bool) {
         lock.lock(); defer { lock.unlock() }
+        guard !stopped else { return }
         muted = value
         inbox.invalidateAudio()
         if value { pauseAudioClock() }
         clearAudioStatus()
         if !value { stats.audioError = nil }
+        if audioEnabled {
+            if muted { timer.schedule(deadline: .now()) }
+            else { timer.schedule(deadline: .now(), repeating: .milliseconds(8), leeway: .milliseconds(1)) }
+        }
     }
 
     private func clearAudioStatus() {
@@ -326,10 +331,10 @@ private final class PreviewPlayback: @unchecked Sendable {
         }
         let now = playbackTime()
         let frame = anchor != nil ? inbox.takeVideo(at: now) : nil
-        // Silent playback wakes on arrival, then waits until the next picture is due.
+        // Silent or muted playback wakes on arrival and at the next picture's deadline.
         // Rearm under the same lock as consume so an arrival cannot lose its wakeup.
-        if !audioEnabled, let next = inbox.video.first {
-            timer.schedule(deadline: .now() + max(0, next.seconds - now), leeway: .milliseconds(1))
+        if (!audioEnabled || muted), let delay = PreviewPlaybackTiming.nextVideoWakeDelay(inbox, clock: now) {
+            timer.schedule(deadline: .now() + delay, leeway: .milliseconds(1))
         }
         let shouldAudio = audioEnabled && !audioBusy &&
             (audioAppliedEpoch != inbox.audioEpoch || anchor != nil && !muted)
@@ -366,7 +371,13 @@ private final class PreviewPlayback: @unchecked Sendable {
         let reset = audioAppliedEpoch != epoch
         let eligible = !stopped && !muted && anchor != nil && !inbox.discontinuity
         lock.unlock()
-        defer { lock.lock(); audioBusy = false; lock.unlock() }
+        defer {
+            lock.lock(); defer { lock.unlock() }
+            audioBusy = false
+            // An epoch change can arrive while the audio queue is busy. Muting
+            // removes the repeating timer, so explicitly retry the pending flush.
+            if !stopped, muted, audioAppliedEpoch != inbox.audioEpoch { timer.schedule(deadline: .now()) }
+        }
 
         if reset {
             audioRenderer?.isMuted = true

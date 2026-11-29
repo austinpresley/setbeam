@@ -16,7 +16,8 @@ public final class ManagedChild: @unchecked Sendable {
     public let name: String
 
     public init(name: String, executable: URL, arguments: [String], directory: URL, onOutput: (@Sendable (Data) -> Void)? = nil,
-                standardInput: FileHandle? = nil, onFirstVideoFrame: (@Sendable (ManagedChild) -> Void)? = nil) throws {
+                standardInput: FileHandle? = nil, onFirstVideoFrame: (@Sendable (ManagedChild) -> Void)? = nil,
+                readLargeOutput: Bool = false) throws {
         self.name = name
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
@@ -56,7 +57,7 @@ public final class ManagedChild: @unchecked Sendable {
         pid = child
         try? output.fileHandleForWriting.close(); try? errors.fileHandleForWriting.close()
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
+            guard let data = readLargeOutput ? self?.readAvailableOutput(handle) : handle.availableData else { return }
             if data.isEmpty { handle.readabilityHandler = nil; return }
             if let onOutput { onOutput(data) }
             else if let self, self.consumeProgress(String(decoding: data, as: UTF8.self)) { onFirstVideoFrame?(self) }
@@ -66,6 +67,27 @@ public final class ManagedChild: @unchecked Sendable {
             if data.isEmpty { handle.readabilityHandler = nil; return }
             self?.consumeError(String(decoding: data, as: UTF8.self))
         }
+    }
+
+    /// Read up to one large pipe buffer at a time. A partial read must return
+    /// immediately so a small or sparse picture can reach the monitor.
+    private func readAvailableOutput(_ handle: FileHandle) -> Data? {
+        let capacity = 64 * 1024
+        guard let storage = malloc(capacity) else { return handle.availableData }
+        var count: Int
+        repeat {
+            count = Darwin.read(handle.fileDescriptor, storage, capacity)
+        } while count < 0 && errno == EINTR
+        guard count > 0 else {
+            let errorCode = errno
+            free(storage)
+            if count < 0 {
+                if errorCode == EAGAIN || errorCode == EWOULDBLOCK { return nil }
+                consumeError("Could not read standard output: \(String(cString: strerror(errorCode)))\n")
+            }
+            return Data()
+        }
+        return Data(bytesNoCopy: storage, count: count, deallocator: .free)
     }
 
     private func consumeError(_ text: String) {

@@ -1,5 +1,6 @@
 import XCTest
 import Darwin
+import os
 @testable import SetbeamCore
 
 final class RuntimeOwnershipTests: XCTestCase {
@@ -14,6 +15,35 @@ final class RuntimeOwnershipTests: XCTestCase {
     }
 
     private func runtime() throws -> MediaRuntime { try MediaRuntime(paths: runtimePaths()) }
+
+    func testLargeOutputReadsDeliverSparseBytesWithoutWaitingForMoreData() async throws {
+        let input = Pipe()
+        let header = Data([0, 1, 2, 3])
+        let picture = Data((0..<(2 * 65_536 + 17)).map { offset in
+            UInt8(truncatingIfNeeded: offset ^ (offset >> 8) ^ (offset >> 16))
+        })
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try picture.write(to: fixture)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let first = expectation(description: "partial pipe data before the next write")
+        let complete = expectation(description: "complete binary output")
+        let received = OSAllocatedUnfairLock(initialState: Data())
+        let child = try ManagedChild(name: "Binary output fixture", executable: URL(fileURLWithPath: "/bin/cat"),
+            arguments: ["-", fixture.path], directory: FileManager.default.temporaryDirectory, onOutput: { data in
+                let count = received.withLock { bytes in bytes.append(data); return bytes.count }
+                if count == header.count { first.fulfill() }
+                if count == header.count + picture.count { complete.fulfill() }
+            }, standardInput: input.fileHandleForReading, readLargeOutput: true)
+        defer { child.stop(timeout: 0) }
+
+        try input.fileHandleForReading.close()
+        try input.fileHandleForWriting.write(contentsOf: header)
+        await fulfillment(of: [first], timeout: 2)
+        XCTAssertTrue(child.isRunning)
+        try input.fileHandleForWriting.close()
+        await fulfillment(of: [complete], timeout: 3)
+        XCTAssertEqual(received.withLock { $0 }, header + picture)
+    }
 
     func testSourceRecoversWithoutStatusReads() async throws {
         let runtime = try runtime()

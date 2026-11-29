@@ -226,6 +226,11 @@ enum PreviewPlaybackTiming {
         guard let first = inbox.video.first, let latest = inbox.video.last else { return false }
         return !anchored || inbox.discontinuity || inbox.overrun || first.seconds - clock > 0.25 || arrivedTooLate(latest, clock: clock)
     }
+    static func nextVideoWakeDelay(_ inbox: PreviewInbox, clock: Double) -> Double? {
+        guard let next = inbox.video.first else { return nil }
+        // Taking the due picture can expose a timestamp jump at the head.
+        return needsAnchor(inbox, anchored: true, clock: clock) ? 0 : max(0, next.seconds - clock)
+    }
     static func arrivedTooLate(_ packet: PreviewPacket, clock: Double) -> Bool {
         clock - packet.seconds > max(0.06, packet.durationSeconds * 2)
     }
