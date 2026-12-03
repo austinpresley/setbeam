@@ -56,6 +56,10 @@ serves loopback only, so the Network list showed This Mac only. A real network
 choice, a transmitter rejoin password and a capture sound-input change were not
 exercised. No physical phone, camera or transmitter was tested.
 
+The ad-hoc signed developer build from `695604b` passed a strict signature check
+and a repeat of the display-source QA pass. The [private delivery](https://drive.google.com/drive/folders/1ZNSmjBp3Zfy-cC3KODdcat7lEDeQrUnV)
+is verified, delivery `20261203T090112Z--3e8f4de6b1f2`. It is not notarized.
+
 ## Simpler v3 proposal, 2026-12-03
 
 Austin asked for another ease-of-use rethink with before/after mockups,
