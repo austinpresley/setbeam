@@ -80,7 +80,8 @@ final class SharingNavigationTests: XCTestCase {
         let setup = SourceSetup(kind: .network, name: "Computer display")
         model.setup = setup
         model.openSourceDetails()
-        XCTAssertEqual(model.sheet, .sourceDetails)
+        XCTAssertNil(model.sheet, "Source settings open inside the source popover, not as a sheet")
+        XCTAssertEqual(model.sourceDetailsRequest, 1)
         model.openNetworkSource()
         XCTAssertEqual(model.sheet, .networkSource)
         model.showSharing(.viewers)
@@ -141,26 +142,25 @@ final class SharingNavigationTests: XCTestCase {
         XCTAssertFalse(ViewerRequestPresentation.isVisible(appActive: true, section: .chat, detached: true, keyIsMonitor: false, keyIsSharing: true, hasSheet: false))
     }
 
-    @MainActor func testDirtySourceSheetCannotBeReplacedByOtherPresentations() {
+    @MainActor func testSourceSettingsNeverBlockOtherPresentations() {
         let suite = "app.setbeam.tests.sheet-gate.\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
         let model = SessionModel(preferences: preferences)
-        model.sheet = .sourceDetails; model.sourceDetailsDirty = true
+        model.openSourceDetails()
+        XCTAssertEqual(model.sourceDetailsRequest, 0, "There are no source settings without a source")
+        model.setup = SourceSetup(kind: .network, name: "Computer display")
+        model.openSourceDetails()
+        XCTAssertEqual(model.sourceDetailsRequest, 1)
         for next in [AppSheet.connection, .networkSource, .rename, .join, .about] {
             var prepared = false
-            XCTAssertFalse(model.present(next) { prepared = true })
-            XCTAssertFalse(prepared, "Blocked presentations must not read private settings either")
-            XCTAssertEqual(model.sheet, .sourceDetails)
+            XCTAssertTrue(model.present(next) { prepared = true })
+            XCTAssertTrue(prepared)
+            XCTAssertEqual(model.sheet, next)
         }
-        model.openSources(); model.openNetworkSource(); model.showJoinCodes(); model.returnToPreviousSource()
-        XCTAssertEqual(model.sheet, .sourceDetails)
-        model.showSharing(.viewers)
-        XCTAssertEqual(model.sheet, .sourceDetails)
-        XCTAssertTrue(model.sharingInWindow)
-        model.sourceDetailsDirty = false
-        XCTAssertTrue(model.present(.join))
-        XCTAssertEqual(model.sheet, .join)
+        model.openSourceDetails()
+        XCTAssertEqual(model.sheet, .about, "An open task sheet is not replaced by source settings")
+        XCTAssertEqual(model.sourceDetailsRequest, 1)
     }
 
 }

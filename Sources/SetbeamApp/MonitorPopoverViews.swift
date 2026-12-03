@@ -1,26 +1,86 @@
+import AppKit
 import SwiftUI
 import SetbeamCore
 
+enum SourcePopoverPage { case sources, details }
+
+/// The source button opens the sources this Mac sees as pictures, so switching is one click.
+/// Switching while sharing still puts viewers on Hold until the operator resumes.
 struct MonitorSourcePopover: View {
     @ObservedObject var model: SessionModel
+    @Binding var page: SourcePopoverPage
     let show: (AppSheet) -> Void
+    let dismiss: () -> Void
+    @StateObject private var displayPreviews = DisplaySourcePreviews()
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Current source").font(.caption).foregroundStyle(.secondary)
-            Text(model.sourceLabel).font(.headline)
-            Label(model.localReady ? "Picture confirmed" : model.statusLabel, systemImage: model.localReady ? "checkmark.circle" : "circle.dashed")
-                .font(.caption).foregroundStyle(.secondary)
-            if model.setupRemembered { Text("Setup remembered").font(.caption).foregroundStyle(.secondary) }
-            Divider()
-            Button("Choose source…") { model.openSources() }
-            if model.setup?.kind != .sample { Button("Play Sample") { model.openSample() }.disabled(model.busy) }
-            Button("Rename session…") { show(.rename) }
-            Button("Source details…") { model.openSourceDetails() }.disabled(model.busy)
-            if let previous = model.previousSourceName {
-                Divider()
-                Button("Return to previous source: \(previous)") { model.returnToPreviousSource() }.disabled(model.busy || model.protectsSourceDraft)
+        Group {
+            switch page {
+            case .sources: sources
+            case .details: SourceDetailsView(model: model) { page = .sources }.id(model.setup?.id)
             }
-        }.buttonStyle(.link).padding(18).frame(width: 270, alignment: .leading)
+        }.environment(\.colorScheme, .dark)
+            .background(DarkPopoverAppearance().frame(width: 0, height: 0))
+    }
+
+    private var tiles: [FoundSource] { FoundSources.tiles(model, limit: 4, includeCurrent: true) }
+
+    private var sources: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                ForEach(tiles) { tile in
+                    Button { tile.action(); if !tile.current { dismiss() } } label: {
+                        FoundSourceTile(tile: tile, previews: displayPreviews, width: 128)
+                    }.buttonStyle(SourceTileStyle()).disabled(model.busy && !tile.current)
+                        .help(tile.current ? "Current source" : tile.help).accessibilityLabel(tile.accessibilityLabel)
+                }
+            }
+            HStack(spacing: 8) {
+                ForEach(SourceCategory.allCases) { category in
+                    RoundIconButton(title: category.name, symbol: category.symbol, size: 32) { model.openSources(category: category) }
+                }
+                RoundIconButton(title: "Stream address", symbol: "link", size: 32) { model.openNetworkSource() }
+                if model.setup?.kind != .sample {
+                    RoundIconButton(title: "Play sample media", symbol: "play.rectangle", size: 32) { model.openSample(); dismiss() }
+                        .disabled(model.busy)
+                }
+                Spacer(minLength: 8)
+                if model.state.sharing {
+                    HStack(spacing: 4) {
+                        Image(systemName: "pause.fill"); Image(systemName: "arrow.right"); Image(systemName: "play.fill")
+                    }.font(.system(size: 9, weight: .bold)).foregroundStyle(SetbeamChrome.amberText)
+                        .padding(.horizontal, 9).frame(height: 24)
+                        .background(SetbeamChrome.amber.opacity(0.18), in: Capsule())
+                        .help("Switching puts viewers on Hold. Resume after checking the new picture.")
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Switching puts viewers on Hold until you resume")
+                }
+                RoundIconButton(title: "Rename session", symbol: "pencil", size: 32) { show(.rename) }
+                RoundIconButton(title: "Source settings", symbol: "slider.horizontal.3", size: 32) {
+                    model.prepareSourceDetails(); page = .details
+                }.disabled(model.setup == nil || model.setup?.kind == .sample || model.busy)
+            }.disabled(model.busy && model.setup == nil)
+        }.padding(14).frame(minWidth: 420)
+            .task { model.refreshCaptureDevices() }
+            .task(id: model.screenDisplays.map(\.id)) {
+                while !Task.isCancelled {
+                    await displayPreviews.refresh(displays: Array(model.screenDisplays.prefix(4)), monitoredDisplayID: nil)
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                }
+            }
+            .onDisappear { displayPreviews.clear() }
+    }
+}
+
+/// Source pictures sit on the dark stage, so their popover stays dark in either appearance.
+private struct DarkPopoverAppearance: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Anchor() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+    private final class Anchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.appearance = NSAppearance(named: .darkAqua)
+        }
     }
 }
 

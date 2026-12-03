@@ -64,9 +64,14 @@ Your monitor shows the picture as received. Transmitter and network streams are 
 
 The speaker control changes sound on this Mac. The adjacent picture-in-picture control opens the resizable [minimal floating preview](#minimal-floating-preview), with local inspection and audience actions.
 
-Use the Source menu for **Source Details**, the Monitor menu for **Save Frame**,
-and the Sharing menu for invitations, viewers, options and chat. Capture frame
-rate, explicit capture sound and transmitter rejoin belong to Source Details.
+Click the source name in the toolbar to switch sources: the sources this Mac
+sees appear as pictures, the current one checked and the last working one marked
+with a clock. The icons below open each category, a stream address or the sample.
+The pencil renames the session. The sliders open **Source Details** for the
+current source: capture frame rate, cursor ring, sound input, Remember, and
+transmitter rejoin. Changes apply as you make them; a different sound input asks
+first while sharing because it puts viewers on Hold. The Monitor menu has
+**Save Frame**, and the Sharing menu has invitations, viewers, options and chat.
 Permissions and diagnostics open from Settings or Help. When macOS denies a
 camera or microphone request, open the indicated Privacy & Security pane, allow
 Setbeam, and click **Retry Now** to reopen the requested device and sound input.
@@ -111,10 +116,13 @@ The main window has one local picture. Sharing has two tabs, People and Chat.
 Sharing can sit beside the monitor or in its own window. The independent window
 keeps its own audience controls; opening or closing it never changes media.
 
-The **LIVE** button opens Hold, Stop, the Ask first, Pointers and On my Mac
-switches, and viewer picture quality. Before you go live, the sliders button
-beside **Go Live** opens the same options. The viewing network and local
-address are in **Settings → Network**.
+The **LIVE** button opens Hold, Stop, the Ask first and Pointers tiles, and
+viewer picture quality. With Pointers on, the eye icon in the tile shows pointers
+on this Mac and the display icon draws them on a shared display. Before you go
+live, the sliders button beside **Go Live** opens the same options. The viewing
+network and local address are in **Settings → Network**: click a network to use
+it. The automatic choice is marked AUTO. While sharing, Setbeam asks first,
+because changing the network stops sharing.
 
 If the viewing network is **This Mac only**, invitations show **Choose viewing network** instead of a QR code. It opens Settings → Network. Select a network your viewers can reach, then start sharing again.
 
@@ -124,11 +132,11 @@ lists them by device and session, such as "iPhone 2".
 
 Viewers need network access to the Mac. Ethernet can serve viewers while Wi-Fi receives a transmitter. Optional viewing Wi-Fi details add a join code without changing the Mac's Wi-Fi connection.
 
-Each viewer receives a separate copy of the picture. With several phones on one Wi-Fi network, open the **LIVE** menu and choose a lighter **Picture quality** (12, 6, or 3 Mbps per viewer). Your local monitor is unaffected. Open viewer pages reconnect at the new rate.
+Each viewer receives a separate copy of the picture. With several phones on one Wi-Fi network, open the **LIVE** menu and choose fewer quality bars (three bars is 12 Mbps per viewer, two is 6, one is 3; hover shows the rate). Your local monitor is unaffected. Open viewer pages reconnect at the new rate.
 
 For Capture One or other still-image review, set the viewers' **Frame rate** to **1 fps** from the ellipsis in the LIVE menu. Keep **Picture quality** at Best when image detail matters more than motion. FPS changes keep the same image dimensions and bitrate allowance, and external-source local monitoring keeps its original cadence. **Auto** restores the incoming rate, up to 30 fps.
 
-When using **This Mac's screen** or an application window, **Capture frame rate** in Source Details independently controls the local capture rate. Choose **1 fps** there as well to reduce capture work, or leave **Match display** for the display's rate, up to 30 fps. Both FPS choices are remembered; relaunch still starts privately.
+When using **This Mac's screen** or an application window, the frame-rate row in Source Details independently controls the local capture rate. Choose **1 fps** there as well to reduce capture work, or leave **Match display** for the display's rate, up to 30 fps. Both FPS choices are remembered; relaunch still starts privately.
 
 Viewer pages and signaling use local HTTP. Use a trusted local network and keep the viewing link private. It grants read-only media access; admitted viewers may use chat and pointers. Setbeam has no internet relay or remote account service.
 
@@ -141,6 +149,12 @@ Setbeam shows **Applying Hold** until it confirms the holding picture and
 silence, then switches the tally to **HOLD**. Click the large play button or
 choose **Resume Sharing** from the tally to restore the feed through the same
 viewer page. **Stop Sharing** is in the tally menu.
+
+To hold or resume from another app, press **⌃⌥H**. A pause or play symbol
+appears briefly once viewers are actually held or live again; it never appears in
+the shared picture. The menu bar icon turns amber while viewers are held and red
+while live, and its menu puts Hold or Resume first. Choose other keys, or Off, in
+**Settings → Keyboard**.
 **Stop Sharing** ends audience access while leaving your local monitor available. If a viewer permission change cannot be confirmed, Setbeam stops sharing and retires that viewing link. Your private monitor continues. Start sharing again to retry; permissions must apply before the outgoing picture starts.
 
 On the viewer page the picture fills the window. One row of icons holds sound,
@@ -158,7 +172,7 @@ pointing. The screen stays on while the picture plays.
 
 The selected source and open viewer pages retry after interruptions. Temporary viewing-network loss preserves sharing and Hold while Setbeam waits for the same interface. Wi-Fi selection stays under your control.
 
-If a transmitter power cycle leaves the Mac on another Wi-Fi network, you can turn on **Rejoin automatically** for the saved transmitter in Source Details and enter its Wi-Fi password. It is off by default and asks for Location access, which macOS requires before an app can find a Wi-Fi network by name. Setbeam does not switch networks while viewers depend on the Mac's Wi-Fi.
+If a transmitter power cycle leaves the Mac on another Wi-Fi network, you can turn on **Rejoin** for the saved transmitter in Source Details and enter its Wi-Fi password, then press Return. It is off by default and asks for Location access, which macOS requires before an app can find a Wi-Fi network by name. Setbeam does not switch networks while viewers depend on the Mac's Wi-Fi.
 
 If the Mac receives a different IP address, viewers need the updated viewing code. Stopping sharing or quitting ends the audience session. After quitting, select the last source to resume private monitoring.
 
@@ -205,7 +219,7 @@ same source revision; the Mac uses its outgoing preview, never the private local
 picture. Sample images keep their label. Unread messages appear in Sharing and
 the viewer header.
 
-For a **This Mac's screen** source, turn on **On display** in the LIVE menu or
+For a **This Mac's screen** source, turn on Pointers and its display icon in the LIVE menu, or
 **Show Pointers on Shared Display** in the Monitor menu. Pointers pass clicks and typing through
 to the source app and stay outside Setbeam's captured video. This choice starts
 off and resets at Stop, a source/display change, sleep or session deactivation.
@@ -234,8 +248,10 @@ keeps sharing controls, floating preview and pending join requests close at hand
 
 
 In native chat, open a message's three-dot menu to Reply, Like or Remove for
-Everyone. Click an image attachment to enlarge it. The camera in the composer
-attaches an outgoing frame for review before Send. Your name and arrow open
-identity editing; the information button explains chat lifetime and privacy.
+Everyone. Click an image attachment to enlarge it. The composer is one row: the
+camera attaches an outgoing frame for review, the arrow sends (⌘Return), and
+your avatar opens identity editing. An empty chat states that it is not
+encrypted and clears when sharing stops; after that the open lock in the field
+carries the same notice.
 The Sharing status tooltip reports outgoing picture confirmation and whether
 an audio track is included without adding another picture.

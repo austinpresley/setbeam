@@ -13,7 +13,7 @@ enum SharingSection: String, CaseIterable, Identifiable {
     }
 }
 
-enum SettingsSection: String { case permissions, network, diagnostics, updates }
+enum SettingsSection: String { case permissions, network, keyboard, diagnostics, updates }
 
 enum SharingDestination: Equatable {
     case hidden, inline, window

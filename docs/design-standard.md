@@ -155,3 +155,29 @@ live in Settings → Network. There is no separate setup test.
 
 Permissions are tiles with a status badge or one Allow action; reasons are
 behind ⓘ. With Ask first off, viewers watch before naming themselves.
+
+## Simpler v3, 2026-12-03
+
+Austin approved all six [Simpler v3](simpler-v3-proposal.md) changes. The
+operator should not have to leave the app they are working in, read a number,
+or confirm a change that already shows on screen.
+
+The Hold shortcut (⌃⌥H by default, Settings → Keyboard) holds and resumes from
+any app while sharing. Its HUD shows only the observed result and is excluded
+from capture. The menu bar icon is the tally: amber pause while held, red dot
+while live; its menu leads with Hold or Resume.
+
+The source button opens the found sources as pictures with the current one
+checked; category icons, the session pencil and the source-settings sliders sit
+below. Source Details is a page in that popover and applies each change as it is
+made, except a different sound input while sharing, which asks first.
+
+The LIVE menu has two tiles. Pointers holds its On my Mac and On display choices
+as icons. Quality is bars only; the Mbps rate is in the tooltip and
+accessibility value. Network choice in Settings applies on click and asks first
+only while sharing.
+
+The Mac chat composer is one row, like the phone. The encryption and lifetime
+notice is shown in full while the chat is empty, then as the open-lock icon with
+the same tooltip and accessibility hint. This supersedes the earlier rule that
+kept the notice visible as a line below the composer.

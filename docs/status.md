@@ -1,5 +1,61 @@
 # Setbeam status
 
+## Simpler v3 implementation, 2026-12-03
+
+Austin approved all six Simpler v3 changes ("implement everything"). The open
+questions took the recommended defaults: ⌃⌥H, the chat notice collapses to the
+open lock once the chat has a message, and a frame-rate change applies at once.
+
+- Hold shortcut: Carbon `RegisterEventHotKey` (no Accessibility access) holds or
+  resumes while sharing through `performAudienceAction`. A non-activating HUD
+  shows progress, then pause or play only once `AudiencePresentation` reports
+  `holding` or `sharing`, or a warning on failure or after 10 seconds. It uses
+  `sharingType = .none`, and display capture already excludes Setbeam's
+  windows. Settings → Keyboard offers ⌃⌥H, ⌃⌥Space, ⌃⌥⌘H or Off; a key
+  conflict is reported there. The menu bar icon is the tally (amber pause, red
+  dot) and its menu leads with Hold or Resume, Stop and viewer counts.
+- Source switcher: the source button opens found sources as pictures, sharing
+  `FoundSources` with the empty stage, plus the current and previous sources.
+  Category icons, stream address, sample, rename and source settings follow.
+  While sharing, a pause → play mark explains that switching holds viewers. The
+  popover is always dark to match the stage.
+- Source Details is a page in that popover (no sheet, no Save). Each change goes
+  through the existing `SourceDetailsDraft.plan`; a different sound input while
+  sharing keeps its confirmation. Transmitter rejoin waits for a password on
+  Return or an open-network choice. `protectsSourceDraft` and its gates are gone.
+- LIVE menu: Ask first and Pointers tiles; On my Mac and On display are icons
+  inside Pointers. Quality is bars only, with Mbps in the tooltip and
+  accessibility label. The network row is gone.
+- Settings → Network is a list: click applies, AUTO marks the automatic choice,
+  and sharing asks first. The local address and short address are switch rows
+  with explanations behind ⓘ.
+- Mac chat composer is one row (capture, field with open lock, avatar, send
+  arrow). The empty chat shows the full notice.
+
+`scripts/check.sh` passed 424 XCTest cases with nine opt-in skips (175 app,
+245 core, four probe), 39 Python checks, the Node viewer checks and the preview
+bridge, then stopped at the media probe with `The video service could not
+start.` Austin's installed Setbeam was running its own MediaMTX, as in the v2
+run. All nine probes then passed individually: media (13 checks), recovery,
+viewer access, local address, short address, source switching, formats, frame
+rates and keyframe bursts. See `build/logs/simpler-v3-check.log` and
+`build/logs/v3-probes.out`. New tests cover the HUD outcome mapping, shortcut
+persistence, and source settings no longer blocking other presentations. The
+old dirty-sheet test was replaced because the draft gate no longer exists.
+
+A QA copy (`build/simpler-v3/qa/`) ran native checks in light and dark with
+sample media and isolated preferences: empty stage, Go Live opening People,
+empty and populated chat, the source switcher, source settings, LIVE menu,
+Settings → Network and Keyboard. ⌃⌥H sent through System Events from Finder held viewers and
+then resumed them, observed in the experience state. Stop retired the link and private
+monitoring continued. A second pass picked this Mac's display. It confirmed the
+dark switcher in the light appearance, the frame-rate row, and that Cursor ring
+applies at once. The HUD is excluded from `screencapture` by design, so its
+layout was checked with an offscreen render, not on screen. Integration mode
+serves loopback only, so the Network list showed This Mac only. A real network
+choice, a transmitter rejoin password and a capture sound-input change were not
+exercised. No physical phone, camera or transmitter was tested.
+
 ## Simpler v3 proposal, 2026-12-03
 
 Austin asked for another ease-of-use rethink with before/after mockups,
@@ -10,8 +66,8 @@ figures or a network row, a one-row Mac chat composer, network selection
 without Apply, and source settings without Save. Befores 3 to 5 are Simpler
 v2 QA captures; befores 1, 2 and 6 are redrawn from the current SwiftUI code
 and marked as such. Afters are HTML mockups under ignored
-`design/mockups/simpler-v3/`. Design only: no app source changed, and no
-checks were run because no behavior changed.
+`design/mockups/simpler-v3/`. Austin then approved all six; see the
+implementation entry above.
 
 ## Opt-in media paths, 2026-11-29
 

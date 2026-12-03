@@ -5,6 +5,7 @@ import SetbeamCore
 struct MainView: View {
     @ObservedObject var model: SessionModel
     @State private var popover: MonitorPopover?
+    @State private var sourcePage = SourcePopoverPage.sources
     @State private var sharingExpanded = false
     @State private var pictureHovered = false
     @Environment(\.openWindow) private var openWindow
@@ -49,7 +50,6 @@ struct MainView: View {
         .sheet(item: nativeSheet) { sheet in
             switch sheet {
             case .connection: EmptyView()
-            case .sourceDetails: SourceDetailsView(model: model).id(model.setup?.id)
             case .networkSource: NetworkSourceView(model: model)
             case .incoming: IncomingSetupView(model: model)
             case .join: JoinCodesView(model: model)
@@ -69,6 +69,8 @@ struct MainView: View {
         }
         .onChange(of: model.sharingSection) { _, _ in updateSharingPresentation() }
         .onChange(of: model.settingsRequest) { _, _ in openSettings() }
+        .onChange(of: model.sourceDetailsRequest) { _, _ in sourcePage = .details; popover = .source }
+        .onChange(of: popover) { _, item in if item != .source { sourcePage = .sources } }
         .onChange(of: model.sharingFocusRequest) { _, _ in updateSharingPresentation() }
         .onChange(of: model.sharingInWindow) { _, _ in updateSharingPresentation() }
         .onAppear {
@@ -122,7 +124,7 @@ struct MainView: View {
 
     private var sourceButton: some View {
         Button {
-            if model.setup == nil { model.openSources() } else { togglePopover(.source) }
+            if model.setup == nil { model.openSources() } else { sourcePage = .sources; togglePopover(.source) }
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: model.setup?.kind == .sample ? "play.rectangle" : model.setup == nil ? "rectangle.on.rectangle" : SourceCategory.initial(for: model.setup).symbol)
@@ -136,7 +138,7 @@ struct MainView: View {
         }.buttonStyle(ChromeButtonStyle()).help(model.setup == nil ? "Choose a source" : "\(model.sourceLabel) · Source and session settings")
             .accessibilityLabel(model.setup == nil ? "Choose source" : "Source and session. \(model.sourceLabel)")
             .popover(isPresented: presentation(.source), arrowEdge: .bottom) {
-                MonitorSourcePopover(model: model, show: showSheet)
+                MonitorSourcePopover(model: model, page: $sourcePage, show: showSheet) { popover = nil }
             }
     }
 

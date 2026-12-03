@@ -135,7 +135,7 @@ struct CompactInvitationCard: View {
                             .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
                     }
                 }
-            }.buttonStyle(.plain).disabled(model.protectsSourceDraft || (model.viewingInvitation == nil && model.wifiSSID.isEmpty))
+            }.buttonStyle(.plain).disabled((model.viewingInvitation == nil && model.wifiSSID.isEmpty))
                 .help("Enlarge codes").accessibilityLabel("Enlarge viewing QR code")
             VStack(alignment: .leading, spacing: 4) {
                 if !model.wifiSSID.isEmpty {
@@ -150,7 +150,7 @@ struct CompactInvitationCard: View {
                 }
             }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
             ChromeIconButton("Enlarge codes", symbol: "arrow.up.left.and.arrow.down.right", size: 28) { model.showJoinCodes() }
-                .disabled(model.protectsSourceDraft || (model.viewingInvitation == nil && model.wifiSSID.isEmpty))
+                .disabled((model.viewingInvitation == nil && model.wifiSSID.isEmpty))
                 .foregroundStyle(.secondary)
             ChromeIconButton(model.copiedLink ? "Link copied" : "Copy link", symbol: model.copiedLink ? "checkmark" : "doc.on.doc", size: 28,
                              hint: model.copiedLink ? "Link copied" : model.copyLinkHelp) { model.copyLink() }
@@ -294,7 +294,7 @@ struct SharingInviteView: View {
                     Text(model.title).font(.system(size: 15, weight: .semibold)).lineLimit(2)
                     Image(systemName: "pencil").font(.caption).foregroundStyle(.secondary)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(model.protectsSourceDraft)
+            }.buttonStyle(.plain)
                 .help("Rename session · \(model.title)").accessibilityLabel("Rename session, \(model.title)")
             if model.canInviteOtherDevices {
                 InvitationCodesView(model: model, codeSize: 112)
@@ -326,7 +326,7 @@ struct SharingInviteView: View {
                          hint: model.copiedLink ? "Link copied" : model.copyLinkHelp) { model.copyLink() }
                 .disabled(model.viewingInvitation == nil)
             inviteButton("Enlarge codes", symbol: "arrow.up.left.and.arrow.down.right") { model.showJoinCodes() }
-                .disabled(model.protectsSourceDraft || !canShowCodes)
+                .disabled(!canShowCodes)
             inviteButton("Print codes", symbol: "printer") { printCodes() }
                 .disabled(!JoinCodeExporter.canExport(model: model))
             inviteButton("Edit viewing Wi-Fi", symbol: "wifi", selected: editingWiFi) { editingWiFi.toggle() }
@@ -452,7 +452,7 @@ struct InvitationCodesView: View {
         else {
             Button { model.showJoinCodes() } label: { content }
                 .buttonStyle(.plain).accessibilityLabel("Enlarge \(label)")
-                .help(model.protectsSourceDraft ? "Save or cancel Source Details to enlarge codes" : "Click to enlarge the QR codes").disabled(model.protectsSourceDraft)
+                .help("Click to enlarge the QR codes")
         }
     }
 }

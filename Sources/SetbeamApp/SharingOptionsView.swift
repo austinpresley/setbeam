@@ -2,7 +2,7 @@ import SwiftUI
 import SetbeamCore
 
 /// The LIVE menu: Hold and Stop first, then who can join and point, then viewer quality.
-/// Network and local address are set once in Settings and only summarized here.
+/// Network and local address are set once in Settings; People shows the current invitation.
 struct AudienceControlsView: View {
     @ObservedObject var model: SessionModel
     var dismiss: () -> Void = {}
@@ -24,7 +24,6 @@ struct AudienceControlsView: View {
             }
             tiles
             output
-            footer
         }.padding(12).frame(width: 300)
             .onAppear { model.prepareSharingDraft() }
     }
@@ -66,19 +65,8 @@ struct AudienceControlsView: View {
             AudienceToggleTile(title: "Ask first", symbol: "hand.raised", tint: SetbeamChrome.amber, onTint: SetbeamChrome.onAmber,
                                hint: approvalDetail, isOn: Binding(get: { model.viewerApproval }, set: { model.setViewerApproval($0) }))
                 .disabled(model.busy || model.applyingViewerApproval)
-            AudienceToggleTile(title: "Pointers", symbol: "cursorarrow", tint: SetbeamChrome.blue, hint: "Let admitted viewers point at the picture.",
-                               isOn: Binding(get: { model.sharedPointers }, set: { model.setSharedPointers($0) }))
-            AudienceToggleTile(title: "On my Mac", symbol: "eye", tint: SetbeamChrome.blue,
-                               hint: "Show viewer pointers on the local monitor and floating preview.",
-                               isOn: Binding(get: { model.pointersOnThisMac }, set: { model.setPointersOnThisMac($0) }))
-                .disabled(!model.sharedPointers)
-            if model.setup?.kind == .macScreen {
-                AudienceToggleTile(title: "On display", symbol: "display", tint: SetbeamChrome.blue,
-                                   hint: "Draw viewer pointers on the shared display without capturing them or taking clicks.",
-                                   isOn: Binding(get: { model.pointersOnSourceDisplay }, set: { model.setPointersOnSourceDisplay($0) }))
-                    .disabled(!model.canShowPointersOnSourceDisplay)
-            }
-        }
+            PointersTile(model: model)
+        }.fixedSize(horizontal: false, vertical: true)
     }
 
     private var approvalDetail: String {
@@ -96,13 +84,11 @@ struct AudienceControlsView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 2) {
                 ForEach([AudienceQuality.light, .balanced, .best], id: \.self) { quality in
-                    segment(selected: draft.wrappedValue.quality == quality, title: quality.title, height: 40) {
+                    segment(selected: draft.wrappedValue.quality == quality,
+                            title: "\(quality.title) · \(quality.kilobits / 1000) Mbps per viewer", height: 40) {
                         draft.wrappedValue.quality = quality
                     } content: {
-                        VStack(spacing: 2) {
-                            QualityBars(level: quality.kilobits == 12_000 ? 3 : quality.kilobits == 6_000 ? 2 : 1)
-                            Text("\(quality.kilobits / 1000) Mbps").font(.system(size: 9.5, weight: .medium))
-                        }
+                        QualityBars(level: quality.kilobits == 12_000 ? 3 : quality.kilobits == 6_000 ? 2 : 1, scale: 1.4)
                     }
                 }
                 frameRateMenu
@@ -156,28 +142,6 @@ struct AudienceControlsView: View {
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private var footer: some View {
-        Button { dismiss(); model.showViewingNetwork() } label: {
-            HStack(spacing: 6) {
-                chip(model.viewerNetworkLabel, symbol: model.canInviteOtherDevices ? "wifi" : "lock")
-                if model.localAddressEnabled && model.canInviteOtherDevices {
-                    chip(LocalAddressName.host(model.localAddress.activeLabel ?? model.localAddressLabel), symbol: "globe", mono: true,
-                         attention: model.localAddressStatus.attention)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }.contentShape(Rectangle())
-        }.buttonStyle(ChromeButtonStyle()).help("Network settings")
-            .accessibilityLabel("Network settings, \(model.viewerNetworkLabel)")
-    }
-
-    private func chip(_ title: String, symbol: String, mono: Bool = false, attention: Bool = false) -> some View {
-        Label(title, systemImage: attention ? "exclamationmark.triangle" : symbol)
-            .font(mono ? .system(.caption, design: .monospaced) : .caption).lineLimit(1).truncationMode(.middle)
-            .foregroundStyle(attention ? SetbeamChrome.amberText : .secondary)
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-    }
 }
 
 /// A Control Center-style switch. The tile is one accessible toggle with its own hint.
@@ -199,7 +163,7 @@ struct AudienceToggleTile: View {
                     .background(isOn ? tint : Color.primary.opacity(0.08), in: Circle())
                 Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
                     .foregroundStyle(enabled ? .primary : .secondary)
-            }.frame(maxWidth: .infinity, minHeight: 72)
+            }.frame(maxWidth: .infinity, minHeight: 72, maxHeight: .infinity)
                 .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
                 .contentShape(RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(ChromeButtonStyle())
@@ -210,133 +174,190 @@ struct AudienceToggleTile: View {
     }
 }
 
-/// Settings ▸ Network: where viewers connect and the readable local address. Set once.
+/// Settings ▸ Network: where viewers connect and the readable local address. Choosing a network
+/// applies it; while sharing it asks first, because the change stops sharing and reconnects viewers.
 struct NetworkSettingsView: View {
     @ObservedObject var model: SessionModel
+    @State private var pendingNetwork: String?
+    @State private var addressDraft: String?
 
-    private var draft: Binding<SharingOptionsDraft> {
-        Binding(get: { model.sharingDraft ?? SharingOptionsDraft(address: model.localAddressLabel, network: model.networkChoice, quality: model.audienceQuality, frameRate: model.audienceFrameRate) },
-                set: { model.sharingDraft = $0 })
-    }
+    private var preferred: NetworkAddress? { NetworkAddress.preferred(in: model.networks) }
     private var localProblem: LocalAddressName.Problem? {
-        guard case .failure(let problem) = LocalAddressName.validated(draft.wrappedValue.address) else { return nil }
+        guard let addressDraft, case .failure(let problem) = LocalAddressName.validated(addressDraft) else { return nil }
         return problem
     }
-    private var addressChanged: Bool { draft.wrappedValue.address != model.localAddressLabel }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("Network").font(.title2.weight(.semibold))
-                section("Viewing network", symbol: "wifi", tint: SetbeamChrome.admit) {
-                    ViewerNetworkEditor(model: model, showsTitle: false)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 6) {
+                    Text("Viewers join on").font(.title3.weight(.semibold))
+                    InfoMark("Viewers' phones and computers must be on this network. Changing it while sharing stops sharing; your local monitor continues. Wi-Fi join-code details are in People.")
                 }
-                section("Local address", symbol: "globe", tint: .gray) { address }
+                NetworkList {
+                    ForEach(model.networks, id: \.interface) { network in
+                        networkRow(network.name, symbol: network.wireless ? "wifi" : "cable.connector",
+                                   auto: network.interface == preferred?.interface,
+                                   selected: isSelected(network), help: network.label) { choose(network) }
+                    }
+                    if !known(model.networkChoice) {
+                        networkRow("\(model.networkChoice) · Unavailable", symbol: "exclamationmark.triangle", auto: false,
+                                   selected: true, help: "The saved network is not connected") {}
+                    }
+                    networkRow("This Mac only", symbol: "lock", auto: false, selected: model.networkChoice == "lo0",
+                               help: "Only this Mac can open the viewing link") { request("lo0") }
+                }
+                NetworkList { address }
             }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
-        }.onAppear { model.prepareSharingDraft() }
-    }
-
-    private func section<Content: View>(_ title: String, symbol: String, tint: Color, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                OptionsIcon(symbol: symbol, tint: tint)
-                Text(title).font(.headline)
+        }.disabled(model.busy)
+            .confirmationDialog("Change viewing network and stop sharing?", isPresented: Binding(
+                get: { pendingNetwork != nil }, set: { if !$0 { pendingNetwork = nil } }), titleVisibility: .visible) {
+                Button("Stop Sharing and Change Network", role: .destructive) {
+                    if let pendingNetwork { model.changeViewingNetwork(pendingNetwork) }
+                    pendingNetwork = nil
+                }
+                Button("Cancel", role: .cancel) { pendingNetwork = nil }
+            } message: {
+                Text("Current viewers lose access. Start sharing again to invite them on the new network. Local monitoring continues.")
             }
-            content()
-        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private var address: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private func known(_ choice: String) -> Bool {
+        choice == "automatic" || choice == "lo0" || model.networks.contains { $0.interface == choice }
+    }
+    private func isSelected(_ network: NetworkAddress) -> Bool {
+        model.networkChoice == network.interface || model.networkChoice == "automatic" && network.interface == preferred?.interface
+    }
+    /// The automatically chosen network stays automatic, so it follows the Mac to another network later.
+    private func choose(_ network: NetworkAddress) {
+        request(network.interface == preferred?.interface ? "automatic" : network.interface)
+    }
+    private func request(_ choice: String) {
+        guard choice != model.networkChoice else { return }
+        if model.state.sharing { pendingNetwork = choice } else { model.changeViewingNetwork(choice) }
+    }
+
+    private func networkRow(_ title: String, symbol: String, auto: Bool, selected: Bool, help: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                RowIcon(symbol: symbol, tint: selected ? SetbeamChrome.admit : nil)
+                Text(title).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 8)
+                if auto {
+                    Text("AUTO").font(.system(size: 10, weight: .bold)).tracking(0.5).foregroundStyle(SetbeamChrome.blue)
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(SetbeamChrome.blue.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+                        .help("Chosen automatically from this Mac's current connection")
+                }
+                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(SetbeamChrome.greenText)
+                    .opacity(selected ? 1 : 0)
+            }.frame(height: 44).padding(.horizontal, 12).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(help)
+            .accessibilityLabel(auto ? "\(title), automatic" : title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var hostLabel: String { LocalAddressName.host(model.localAddress.activeLabel ?? model.localAddressLabel) }
+
+    @ViewBuilder private var address: some View {
+        let enabled = model.canInviteOtherDevices
+        HStack(spacing: 12) {
+            RowIcon(symbol: "globe", tint: nil)
+            if model.localAddressEnabled && enabled {
+                HStack(spacing: 2) {
+                    TextField("Local address name", text: Binding(get: { addressDraft ?? model.localAddressLabel }, set: { addressDraft = $0 }))
+                        .textFieldStyle(.plain).font(.system(.body, design: .monospaced)).fixedSize()
+                        .accessibilityLabel("Local address name").onSubmit(applyAddress)
+                    Text(".local").font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+                }
+                if addressDraft != nil && addressDraft != model.localAddressLabel {
+                    Button(action: applyAddress) { Image(systemName: "checkmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(SetbeamChrome.blue).disabled(localProblem != nil)
+                        .help(model.state.sharing ? "Rename. Viewers using the previous name need the new link." : "Rename")
+                        .accessibilityLabel("Apply Address")
+                }
+            } else {
+                Text(hostLabel).font(.system(.body, design: .monospaced)).foregroundStyle(enabled ? .primary : .secondary)
+            }
+            Spacer(minLength: 8)
+            if model.localAddressStatus.attention && model.localAddressEnabled {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).help(model.localAddressStatus.text)
+            }
+            InfoMark(enabled ? "Viewers on this network can open \(hostLabel) in place of the IP address. The full viewing link keeps its private code. QR codes use the IP address for devices that cannot open .local names. \(model.localAddressStatus.text)"
+                             : "Address joining is unavailable on This Mac only. Choose a viewing network above.")
             Toggle("Offer a local address", isOn: Binding(get: { model.localAddressEnabled },
                     set: { model.setLocalAddress(enabled: $0, label: model.localAddressLabel) }))
-                .toggleStyle(.switch).tint(SetbeamChrome.green)
-                .disabled(!model.canInviteOtherDevices)
-                .help(model.localAddressStatus.text)
-            if model.canInviteOtherDevices {
-                if model.localAddressEnabled {
-                    HStack(spacing: 4) {
-                        TextField("Local address name", text: draft.address).textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Local address name").onSubmit(applyAddress)
-                        Text(".local").foregroundStyle(.secondary)
-                    }.frame(maxWidth: 320)
-                    if let localProblem { Text(localProblem.message).font(.caption).foregroundStyle(.orange) }
-                    if addressChanged {
-                        HStack {
-                            Button("Apply Address", action: applyAddress).disabled(localProblem != nil)
-                            if model.state.sharing {
-                                Text("Viewers using the previous name need the new link.").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    Label(model.localAddressStatus.text.unbrokenHyphens, systemImage: model.localAddressStatus.attention ? "exclamationmark.triangle" : "link")
-                        .font(.caption).foregroundStyle(model.localAddressStatus.attention ? .orange : .secondary)
+                .labelsHidden().toggleStyle(.switch).tint(SetbeamChrome.green).disabled(!enabled)
+        }.frame(minHeight: 44).padding(.horizontal, 12)
+        if let localProblem {
+            Text(localProblem.message).font(.caption).foregroundStyle(.orange).padding(.horizontal, 12).padding(.bottom, 8)
+        }
+        if enabled && model.localAddressEnabled {
+            Divider()
+            HStack(spacing: 12) {
+                RowIcon(symbol: "keyboard", tint: nil)
+                Text(hostLabel).font(.system(.body, design: .monospaced))
+                Image(systemName: "hand.raised").foregroundStyle(.secondary).help("Viewers ask; you admit each one")
+                Spacer(minLength: 8)
+                if model.shortAddressEnabled && model.viewerApproval && model.shortAddressStatus.attention {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).help(model.shortAddressStatus.text)
                 }
-                SharingSwitch(title: "Let viewers ask from the short address", detail: shortAddressDetail,
-                    isOn: Binding(get: { model.viewerApproval && model.localAddressEnabled && model.shortAddressEnabled }, set: { model.setShortAddress(enabled: $0) }))
-                    .disabled(!model.viewerApproval || !model.localAddressEnabled)
-                if model.shortAddressEnabled && model.viewerApproval && model.localAddressEnabled {
-                    Label(model.shortAddressStatus.text, systemImage: model.shortAddressStatus.attention ? "exclamationmark.triangle" : "keyboard")
-                        .font(.caption).foregroundStyle(model.shortAddressStatus.attention ? .orange : .secondary)
-                }
-                Text("The full viewing link keeps its private code. QR codes use the IP address for devices that cannot open .local names.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("Address joining is unavailable on This Mac only. Choose a viewing network above.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+                InfoMark(shortAddressDetail)
+                Toggle("Let viewers ask from the short address", isOn: Binding(get: { model.viewerApproval && model.shortAddressEnabled },
+                        set: { model.setShortAddress(enabled: $0) }))
+                    .labelsHidden().toggleStyle(.switch).tint(SetbeamChrome.green).disabled(!model.viewerApproval)
+            }.frame(minHeight: 44).padding(.horizontal, 12)
         }
     }
+
     private var shortAddressDetail: String {
         let saved = model.shortAddressEnabled ? " Your saved choice is kept." : ""
-        if !model.viewerApproval { return "Inactive. Requires Ask first." + saved }
-        if !model.localAddressEnabled { return "Inactive. Offer a local address to use this." + saved }
-        if model.shortAddressEnabled { return "You admit every request." }
-        return "Viewers on this network can type \(LocalAddressName.host(model.localAddress.activeLabel ?? model.localAddressLabel).unbrokenHyphens) while you share. You admit every request."
+        if !model.viewerApproval { return "Typing the short address by itself asks to join. Inactive: requires Ask first." + saved }
+        return "Viewers on this network can type \(hostLabel.unbrokenHyphens) while you share. You admit every request."
     }
     private func applyAddress() {
-        guard localProblem == nil else { return }
-        model.setLocalAddress(enabled: true, label: draft.wrappedValue.address)
-        model.sharingDraft?.address = model.localAddressLabel
+        guard let addressDraft, localProblem == nil else { return }
+        model.setLocalAddress(enabled: true, label: addressDraft)
+        self.addressDraft = nil
     }
 }
 
-struct ViewerNetworkEditor: View {
-    @ObservedObject var model: SessionModel
-    var showsTitle = true
-    @State private var confirmChange = false
-    private var network: Binding<String> {
-        Binding(get: { model.sharingDraft?.network ?? model.networkChoice }, set: { model.prepareSharingDraft(); model.sharingDraft?.network = $0 })
-    }
+/// A grouped list in Settings: one rounded container with rows separated by hairlines.
+private struct NetworkList<Content: View>: View {
+    @ViewBuilder let content: Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if showsTitle { Text("Viewing network").font(.headline) }
-            Picker("Connection", selection: network) {
-                Text("Automatic").tag("automatic")
-                ForEach(model.networks, id: \.interface) { item in Text(item.label).tag(item.interface) }
-                Text("This Mac only").tag("lo0")
-                if network.wrappedValue != "automatic" && network.wrappedValue != "lo0" && !model.networks.contains(where: { $0.interface == network.wrappedValue }) {
-                    Text("\(network.wrappedValue) · Unavailable").tag(network.wrappedValue)
-                }
-            }.accessibilityLabel("Viewing network")
-            Text("Changing this stops sharing. Your local monitor continues. Wi-Fi join-code details are in People.")
-                .font(.caption).foregroundStyle(.secondary)
-            if network.wrappedValue != model.networkChoice {
-                Text("Not applied. This draft is kept when you close Sharing.").font(.caption).foregroundStyle(.secondary)
-            }
-            Button("Apply Viewing Network") {
-                if model.state.sharing { confirmChange = true } else { apply() }
-            }.disabled(model.busy || network.wrappedValue == model.networkChoice)
-                .confirmationDialog("Change viewing network and stop sharing?", isPresented: $confirmChange, titleVisibility: .visible) {
-                    Button("Stop Sharing and Change Network", role: .destructive, action: apply)
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("Current viewers lose access. Start sharing again to invite them on the new network. Local monitoring continues.")
-                }
-        }
+        VStack(spacing: 0) { content }
+            .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)) }
     }
-    private func apply() { model.changeViewingNetwork(network.wrappedValue) }
+}
+
+private struct RowIcon: View {
+    let symbol: String
+    let tint: Color?
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 14, weight: .medium))
+            .foregroundStyle(tint == nil ? Color.secondary : .white)
+            .frame(width: 28, height: 28)
+            .background(tint ?? Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Explanations live behind ⓘ: hover shows them, a click pins them in a popover.
+struct InfoMark: View {
+    let text: String
+    @State private var shown = false
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Button { shown.toggle() } label: {
+            Image(systemName: "info.circle").foregroundStyle(.secondary).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(text).accessibilityLabel("More information").accessibilityHint(text)
+            .popover(isPresented: $shown) {
+                Text(text).font(.callout).fixedSize(horizontal: false, vertical: true).padding(16).frame(width: 280)
+            }
+    }
 }
 
 /// The text column is hidden from accessibility because the native switch already owns its label and hint.
@@ -358,28 +379,66 @@ struct SharingSwitch: View {
     }
 }
 
-private struct OptionsIcon: View {
-    let symbol: String
-    var tint: Color?
-
+private struct QualityBars: View {
+    let level: Int
+    var scale: CGFloat = 1
     var body: some View {
-        Image(systemName: symbol).font(.system(size: 14, weight: .medium))
-            .foregroundStyle(tint == SetbeamChrome.amber ? SetbeamChrome.onAmber : tint == nil ? .secondary : .white)
-            .frame(width: 28, height: 28)
-            .background(tint ?? .clear, in: RoundedRectangle(cornerRadius: 7))
-            .accessibilityHidden(true)
+        HStack(alignment: .bottom, spacing: 2 * scale) {
+            ForEach(1...3, id: \.self) { bar in
+                RoundedRectangle(cornerRadius: scale)
+                    .opacity(bar <= level ? 1 : 0.25)
+                    .frame(width: 3 * scale, height: CGFloat(4 + bar * 4) * scale)
+            }
+        }.accessibilityHidden(true)
     }
 }
 
-private struct QualityBars: View {
-    let level: Int
+/// Pointers with their two display choices inside the same tile. The choices appear once
+/// viewers may point, so the menu has one pointer control instead of three.
+struct PointersTile: View {
+    @ObservedObject var model: SessionModel
+    private let hint = "Let admitted viewers point at the picture."
+
     var body: some View {
-        HStack(alignment: .bottom, spacing: 2) {
-            ForEach(1...3, id: \.self) { bar in
-                RoundedRectangle(cornerRadius: 1)
-                    .opacity(bar <= level ? 1 : 0.25)
-                    .frame(width: 3, height: CGFloat(4 + bar * 4))
+        let on = model.sharedPointers
+        VStack(spacing: 6) {
+            Button { model.setSharedPointers(!on) } label: {
+                VStack(spacing: 7) {
+                    Image(systemName: "cursorarrow").font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(on ? .white : .secondary)
+                        .frame(width: 32, height: 32)
+                        .background(on ? SetbeamChrome.blue : Color.primary.opacity(0.08), in: Circle())
+                    Text("Pointers").font(.system(size: 11, weight: .medium)).lineLimit(1)
+                }.frame(maxWidth: .infinity).contentShape(Rectangle())
+            }.buttonStyle(ChromeButtonStyle()).help(hint)
+                .accessibilityLabel("Pointers").accessibilityHint(hint)
+                .accessibilityValue(on ? "On" : "Off").accessibilityAddTraits(.isToggle)
+            if on {
+                HStack(spacing: 6) {
+                    option("Show pointers on this Mac", symbol: "eye",
+                           hint: "Show viewer pointers on the local monitor and floating preview.",
+                           isOn: model.pointersOnThisMac) { model.setPointersOnThisMac(!model.pointersOnThisMac) }
+                    if model.setup?.kind == .macScreen {
+                        option("Show pointers on the shared display", symbol: "display",
+                               hint: "Draw viewer pointers on the shared display without capturing them or taking clicks.",
+                               isOn: model.pointersOnSourceDisplay) { model.setPointersOnSourceDisplay(!model.pointersOnSourceDisplay) }
+                            .disabled(!model.canShowPointersOnSourceDisplay)
+                    }
+                }
             }
-        }.accessibilityHidden(true)
+        }.padding(.vertical, 9).frame(maxWidth: .infinity, minHeight: 72, maxHeight: .infinity)
+            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func option(_ title: String, symbol: String, hint: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isOn ? SetbeamChrome.blue : .secondary)
+                .frame(width: 28, height: 22)
+                .background(isOn ? SetbeamChrome.blue.opacity(0.2) : Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }.buttonStyle(ChromeButtonStyle()).help(hint)
+            .accessibilityLabel(title).accessibilityHint(hint)
+            .accessibilityValue(isOn ? "On" : "Off").accessibilityAddTraits(.isToggle)
     }
 }

@@ -20,12 +20,14 @@ struct SessionChatView: View {
                 ScrollViewReader { scroll in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
+                            // The full privacy notice shows while the chat is empty; afterwards it is the lock in the field.
                             if model.chatMessages.isEmpty {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text("Start the conversation").font(.headline)
-                                    Text("Send a note or attach a frame for everyone in this session.")
-                                        .foregroundStyle(.secondary)
-                                }
+                                VStack(spacing: 10) {
+                                    Label("Not encrypted", systemImage: "lock.open")
+                                    Label("Clears when sharing stops", systemImage: "stop.circle")
+                                }.font(.callout).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity).padding(.top, 24)
+                                    .accessibilityElement(children: .combine)
                             }
                             ForEach(Array(model.chatMessages.enumerated()), id: \.element.id) { index, message in
                                 ChatBubbleRow(model: model, message: message, startsGroup: startsGroup(at: index),
@@ -82,71 +84,81 @@ struct SessionChatView: View {
             previous.color != message.color || message.sentAt - previous.sentAt > 300
     }
 
+    /// One row, like the viewer's phone: capture, the draft, who you are, and send.
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 12) {
-                if let parent = model.chatReplyTo {
-                    let name = model.chatMessages.first { $0.id == parent }?.name
-                    draftDetail(name.map { "Replying to \($0)" } ?? "Original message unavailable",
-                                symbol: "arrowshape.turn.up.left", cancelLabel: "Cancel Reply") {
-                        model.chatReplyTo = nil; model.chatProblem = nil; composing = true
-                    }
+            if let parent = model.chatReplyTo {
+                let name = model.chatMessages.first { $0.id == parent }?.name
+                draftDetail(name.map { "Replying to \($0)" } ?? "Original message unavailable",
+                            symbol: "arrowshape.turn.up.left", cancelLabel: "Cancel Reply") {
+                    model.chatReplyTo = nil; model.chatProblem = nil; composing = true
                 }
-                if let data = model.chatAttachment {
-                    HStack(spacing: 8) {
-                        if !model.chatAttachmentStale, let image = NSImage(data: data) {
-                            Image(nsImage: image).resizable().scaledToFit().frame(width: 48, height: 32)
-                        }
-                        Text(model.chatAttachmentStale ? "Remove or recapture the frame" : "Frame attached")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                        cancelButton("Remove Frame") { model.clearChatAttachment(discard: true); model.chatProblem = nil; composing = true }
-                    }
-                }
-                TextField("Message everyone…", text: $model.chatText, axis: .vertical)
-                    .lineLimit(1...5).textFieldStyle(.plain).focused($composing)
-                    .accessibilityLabel("Message everyone").onSubmit { model.sendChat() }
-                HStack(spacing: 8) {
-                    Button { model.captureChatFrame() } label: {
-                        Image(systemName: "camera").frame(width: 28, height: 24).contentShape(Rectangle())
-                    }.buttonStyle(.plain).foregroundStyle(.secondary)
-                        .disabled(!model.canCaptureChatFrame || model.chatCapturing)
-                        .help(captureHelp)
-                        .accessibilityLabel(model.canCaptureChatFrame && !model.chatCapturing ? "Capture Frame" : "Capture Frame. \(captureHelp)")
-                    Button { editingIdentity.toggle() } label: {
-                        HStack(spacing: 4) {
-                            arrow(model.chatOperatorColor.rawValue).frame(width: 12, height: 16)
-                            Text(model.chatOperatorName.isEmpty ? "DigiTech" : model.chatOperatorName).lineLimit(1)
-                            Image(systemName: "chevron.down").font(.caption)
-                        }.font(.caption).frame(maxWidth: 112, alignment: .leading).padding(.vertical, 4).contentShape(Rectangle())
-                    }.buttonStyle(.plain).foregroundStyle(.secondary).help("Edit your chat name and color")
-                        .accessibilityLabel("Edit your chat identity")
-                        .popover(isPresented: $editingIdentity) { identityEditor }
-                    Spacer(minLength: 0)
-                    Button("Send") { model.sendChat() }.buttonStyle(.borderedProminent).controlSize(.small)
-                        .keyboardShortcut(.return, modifiers: .command).help("Send message (⌘Return)")
-                        .disabled(!model.canSendChat)
-                }
-            }.padding(12)
-                // One quiet border groups the draft and its controls without a second toolbar.
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(composing ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: 1) }
-            if let error = model.chatProblem { Text(error).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-            HStack(spacing: 4) {
-                Text("Not encrypted · Clears when sharing stops").font(.caption).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Button { showingDetails.toggle() } label: {
-                    Image(systemName: "info.circle").frame(width: 24, height: 24).contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(.secondary).help("About session chat").accessibilityLabel("About session chat")
-                    .popover(isPresented: $showingDetails) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Session chat").font(.headline)
-                            Text("Messages and images are shared with admitted viewers on this network. Chat is not encrypted and clears when sharing stops. Images already sent remain in chat during Hold.")
-                                .font(.callout).fixedSize(horizontal: false, vertical: true)
-                        }.padding(20).frame(width: 280)
-                    }
             }
+            if let data = model.chatAttachment {
+                HStack(spacing: 8) {
+                    if !model.chatAttachmentStale, let image = NSImage(data: data) {
+                        Image(nsImage: image).resizable().scaledToFit().frame(width: 48, height: 32)
+                    }
+                    Text(model.chatAttachmentStale ? "Remove or recapture the frame" : "Frame attached")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    cancelButton("Remove Frame") { model.clearChatAttachment(discard: true); model.chatProblem = nil; composing = true }
+                }
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                Button { model.captureChatFrame() } label: {
+                    Image(systemName: "camera").font(.system(size: 15)).frame(width: 28, height: 34).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    .disabled(!model.canCaptureChatFrame || model.chatCapturing)
+                    .help(captureHelp)
+                    .accessibilityLabel(model.canCaptureChatFrame && !model.chatCapturing ? "Capture Frame" : "Capture Frame. \(captureHelp)")
+                HStack(alignment: .bottom, spacing: 6) {
+                    TextField("Message everyone", text: $model.chatText, axis: .vertical)
+                        .lineLimit(1...5).textFieldStyle(.plain).focused($composing)
+                        .accessibilityLabel("Message everyone").onSubmit { model.sendChat() }
+                        .padding(.vertical, 8)
+                    Button { showingDetails.toggle() } label: {
+                        Image(systemName: "lock.open").font(.system(size: 12)).frame(width: 20, height: 34).contentShape(Rectangle())
+                    }.buttonStyle(.plain).foregroundStyle(.secondary)
+                        .help("Not encrypted · Clears when sharing stops")
+                        .accessibilityLabel("About session chat").accessibilityHint("Not encrypted. Clears when sharing stops.")
+                        .popover(isPresented: $showingDetails) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Session chat").font(.headline)
+                                Text("Messages and images are shared with admitted viewers on this network. Chat is not encrypted and clears when sharing stops. Images already sent remain in chat during Hold.")
+                                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                            }.padding(20).frame(width: 280)
+                        }
+                }.padding(.leading, 12).padding(.trailing, 6)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 17))
+                    .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(composing ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: 1) }
+                Button { editingIdentity.toggle() } label: { identityAvatar.frame(height: 34).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).help("\(operatorName) · Edit your chat name and color")
+                    .accessibilityLabel("Edit your chat identity").accessibilityValue(operatorName)
+                    .popover(isPresented: $editingIdentity) { identityEditor }
+                Button { model.sendChat() } label: {
+                    Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(model.canSendChat ? .white : .secondary)
+                        .frame(width: 28, height: 28)
+                        .background(model.canSendChat ? Color.accentColor : Color.primary.opacity(0.1), in: Circle())
+                        .frame(height: 34).contentShape(Rectangle())
+                }.buttonStyle(.plain).keyboardShortcut(.return, modifiers: .command)
+                    .help("Send message (⌘Return)").accessibilityLabel("Send")
+                    .disabled(!model.canSendChat)
+            }
+            if let error = model.chatProblem { Text(error).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         }
+    }
+
+    private var operatorName: String { model.chatOperatorName.isEmpty ? "DigiTech" : model.chatOperatorName }
+
+    private var identityAvatar: some View {
+        let color = model.chatOperatorColor
+        return Text(String(operatorName.prefix(1)).uppercased()).font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(color.darkText ? Color(white: 0.06) : .white)
+            .frame(width: 26, height: 26)
+            .background(Color(red: color.rgb.red, green: color.rgb.green, blue: color.rgb.blue), in: Circle())
+            .accessibilityHidden(true)
     }
 
     private var captureHelp: String {
@@ -178,11 +190,6 @@ struct SessionChatView: View {
     private func cancelButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: "xmark").frame(width: 24, height: 24).contentShape(Rectangle()) }
             .buttonStyle(.plain).foregroundStyle(.secondary).help(title).accessibilityLabel(title)
-    }
-    private func arrow(_ rawColor: String) -> some View {
-        let color = PointerColor(rawValue: rawColor) ?? .blue
-        return PointerArrow().fill(Color(red: color.rgb.red, green: color.rgb.green, blue: color.rgb.blue))
-            .frame(width: 12, height: 16).accessibilityHidden(true)
     }
 }
 

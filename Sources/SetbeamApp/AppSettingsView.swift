@@ -9,11 +9,54 @@ struct AppSettingsView: View {
                 .tabItem { Label("Permissions", systemImage: "hand.raised") }.tag(SettingsSection.permissions)
             NetworkSettingsView(model: model)
                 .tabItem { Label("Network", systemImage: "network") }.tag(SettingsSection.network)
+            KeyboardSettingsView(model: model)
+                .tabItem { Label("Keyboard", systemImage: "keyboard") }.tag(SettingsSection.keyboard)
             DiagnosticsView(model: model, inSettings: true)
                 .tabItem { Label("Diagnostics", systemImage: "stethoscope") }.tag(SettingsSection.diagnostics)
             UpdatesView(updater: updater)
                 .tabItem { Label("Updates", systemImage: "arrow.down.circle") }.tag(SettingsSection.updates)
         }.frame(width: 640)
+    }
+}
+
+/// Settings ▸ Keyboard: the keys that hold and resume viewers from any app while sharing.
+struct KeyboardSettingsView: View {
+    @ObservedObject var model: SessionModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 6) {
+                Image(systemName: "pause.circle").foregroundStyle(SetbeamChrome.amberText).accessibilityHidden(true)
+                Text("Hold from any app").font(.title3.weight(.semibold))
+                InfoMark("While sharing, these keys hold or resume viewers without switching to Setbeam. A brief symbol confirms the result once viewers are held or live again. It never appears in the shared picture.")
+            }
+            VStack(spacing: 0) {
+                ForEach(HoldShortcut.allCases) { shortcut in
+                    if shortcut != HoldShortcut.allCases.first { Divider() }
+                    Button { model.setHoldShortcut(shortcut) } label: {
+                        HStack(spacing: 6) {
+                            if shortcut == .off {
+                                Text("Off").foregroundStyle(.secondary)
+                            } else {
+                                ForEach(shortcut.keycaps, id: \.self) { key in
+                                    Text(key).font(.system(size: 13, weight: .semibold))
+                                        .padding(.horizontal, 7).frame(minWidth: 26, minHeight: 24)
+                                        .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(SetbeamChrome.greenText)
+                                .opacity(model.holdShortcut == shortcut ? 1 : 0)
+                        }.frame(height: 44).padding(.horizontal, 12).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel(shortcut.spokenTitle)
+                        .accessibilityAddTraits(model.holdShortcut == shortcut ? .isSelected : [])
+                }
+            }.background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)) }
+            if model.holdShortcutUnavailable && model.holdShortcut != .off {
+                Label("Another app uses these keys. Choose others.", systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

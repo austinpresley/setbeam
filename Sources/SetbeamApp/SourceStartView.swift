@@ -42,61 +42,10 @@ struct SourceStartView: View {
             .onDisappear { displayPreviews.clear() }
     }
 
-    private var saved: SourceSetup? {
-        guard let saved = model.provenSetup, saved.kind != .sample else { return nil }
-        return saved
-    }
-
-    private var tiles: [FoundSource] {
-        var result: [FoundSource] = []
-        let saved = saved
-        // A saved display or camera is marked in place; other saved routes get their own first tile.
-        if let saved, ![InputKind.macScreen, .capture].contains(saved.kind) {
-            result.append(FoundSource(id: "saved", name: saved.name, symbol: Self.symbol(for: saved), artwork: Self.symbol(for: saved),
-                                      last: true, help: "Reconnect to \(saved.name)") { model.restore(saved) })
-        }
-        for display in model.screenDisplays {
-            let setup = SourceSetup(kind: .macScreen, name: "This Mac's screen · \(display.name)", videoID: display.id, deviceName: display.name)
-            let last = saved.map { SourceChooserSelection.matches($0, setup) } ?? false
-            result.append(FoundSource(id: "display-\(display.id)", name: display.name, symbol: "display", display: display, last: last,
-                                      help: "Monitor \(display.name), the entire display. No audio.") {
-                if let saved, last { model.restore(saved) } else { model.connect(setup) }
-            })
-        }
-        for device in model.captureDevices where !device.audio {
-            let setup = SourceSetup(kind: .capture, name: device.name, videoID: device.id, deviceName: device.name)
-            let last = saved.map { $0.kind == .capture && $0.videoID == device.id } ?? false
-            let art = device.builtIn ? "video" : "externaldrive.connected.to.line.below"
-            result.append(FoundSource(id: "capture-\(device.id)", name: device.name, symbol: "video", artwork: art, last: last,
-                                      help: "Monitor \(device.name)") {
-                if let saved, last { model.restore(saved) } else { model.connect(setup) }
-            })
-        }
-        // Keep the last working source in view even when more sources are connected.
-        if let index = result.firstIndex(where: \.last), index >= Self.maxTiles {
-            let tile = result.remove(at: index); result.insert(tile, at: 0)
-        }
-        return Array(result.prefix(Self.maxTiles))
-    }
-
-    private static func symbol(for setup: SourceSetup) -> String {
-        switch setup.kind {
-        case .accsoon, .network, .incoming: return "antenna.radiowaves.left.and.right"
-        case .macWindow: return "macwindow"
-        case .capture: return "video"
-        case .macScreen: return "display"
-        case .sample: return "play.rectangle"
-        }
-    }
+    private var tiles: [FoundSource] { FoundSources.tiles(model, limit: Self.maxTiles) }
 
     private func roundButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(.white.opacity(0.88))
-                .frame(width: 36, height: 36)
-                .background(.white.opacity(0.08), in: Circle())
-                .overlay { Circle().strokeBorder(.white.opacity(0.13), lineWidth: 1) }
-                .contentShape(Circle())
-        }.buttonStyle(.plain).help(title).accessibilityLabel(title)
+        RoundIconButton(title: title, symbol: symbol, action: action)
     }
 }
 
@@ -107,15 +56,84 @@ struct FoundSource: Identifiable {
     var display: MacDisplay?
     var artwork: String?
     var last = false
+    var current = false
     let help: String
     let action: () -> Void
 
-    var accessibilityLabel: String { last ? "Reconnect to \(name), last working source" : "Monitor \(name)" }
+    var accessibilityLabel: String {
+        current ? "\(name), current source" : last ? "Reconnect to \(name), last working source" : "Monitor \(name)"
+    }
 }
 
-private struct FoundSourceTile: View {
+/// The sources this Mac already sees, shared by the empty stage and the source switcher.
+/// Identity comes from the source setup, never from labels or tile positions.
+@MainActor enum FoundSources {
+    static func tiles(_ model: SessionModel, limit: Int, includeCurrent: Bool = false) -> [FoundSource] {
+        let current = includeCurrent ? model.setup : nil
+        var result: [FoundSource] = []
+        let saved = model.provenSetup.flatMap { $0.kind == .sample ? nil : $0 }
+        let previous = includeCurrent ? model.previousSourceSetup : nil
+        func isCurrent(_ setup: SourceSetup) -> Bool { current.map { SourceChooserSelection.matches($0, setup) } ?? false }
+        if let current, ![InputKind.macScreen, .capture].contains(current.kind) {
+            result.append(FoundSource(id: "current", name: current.name, symbol: symbol(for: current), artwork: symbol(for: current),
+                                      current: true, help: current.name) {})
+        }
+        // A saved display or camera is marked in place; other saved routes get their own tile.
+        if let saved, ![InputKind.macScreen, .capture].contains(saved.kind), !isCurrent(saved) {
+            result.append(FoundSource(id: "saved", name: saved.name, symbol: symbol(for: saved), artwork: symbol(for: saved),
+                                      last: true, help: "Reconnect to \(saved.name)") { model.restore(saved) })
+        }
+        if let previous, ![InputKind.macScreen, .capture].contains(previous.kind), !isCurrent(previous),
+           saved.map({ !SourceChooserSelection.matches($0, previous) }) ?? true {
+            result.append(FoundSource(id: "previous", name: previous.name, symbol: symbol(for: previous), artwork: symbol(for: previous),
+                                      last: true, help: "Return to \(previous.name)") { model.returnToPreviousSource() })
+        }
+        for display in model.screenDisplays {
+            let setup = SourceSetup(kind: .macScreen, name: "This Mac's screen · \(display.name)", videoID: display.id, deviceName: display.name)
+            let last = saved.map { SourceChooserSelection.matches($0, setup) } ?? false
+            let now = isCurrent(setup)
+            result.append(FoundSource(id: "display-\(display.id)", name: display.name, symbol: "display", display: display, last: last && !now,
+                                      current: now, help: "Monitor \(display.name), the entire display. No audio.") {
+                guard !now else { return }
+                if let saved, last { model.restore(saved) } else { model.connect(setup) }
+            })
+        }
+        for device in model.captureDevices where !device.audio {
+            let setup = SourceSetup(kind: .capture, name: device.name, videoID: device.id, deviceName: device.name)
+            let last = saved.map { $0.kind == .capture && $0.videoID == device.id } ?? false
+            let now = current.map { $0.kind == .capture && $0.videoID == device.id } ?? false
+            let art = device.builtIn ? "video" : "externaldrive.connected.to.line.below"
+            result.append(FoundSource(id: "capture-\(device.id)", name: device.name, symbol: "video", artwork: art, last: last && !now,
+                                      current: now, help: "Monitor \(device.name)") {
+                guard !now else { return }
+                if let saved, last { model.restore(saved) } else { model.connect(setup) }
+            })
+        }
+        // Keep the current and last working sources in view even when more sources are connected.
+        for flag in [\FoundSource.last, \FoundSource.current] {
+            if let index = result.firstIndex(where: { $0[keyPath: flag] }), index >= limit {
+                let tile = result.remove(at: index); result.insert(tile, at: 0)
+            }
+        }
+        return Array(result.prefix(limit))
+    }
+
+    static func symbol(for setup: SourceSetup) -> String {
+        switch setup.kind {
+        case .accsoon, .network, .incoming: return "antenna.radiowaves.left.and.right"
+        case .macWindow: return "macwindow"
+        case .capture: return "video"
+        case .macScreen: return "display"
+        case .sample: return "play.rectangle"
+        }
+    }
+}
+
+struct FoundSourceTile: View {
     let tile: FoundSource
     @ObservedObject var previews: DisplaySourcePreviews
+    var width: CGFloat = 196
+    private var height: CGFloat { (width * 112 / 196).rounded() }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -125,11 +143,15 @@ private struct FoundSourceTile: View {
                     Image(decorative: image, scale: 2).resizable().scaledToFill()
                 } else {
                     Image(systemName: tile.display == nil ? tile.artwork ?? tile.symbol : previews.permissionGranted ? "display" : "lock.display")
-                        .font(.system(size: 38, weight: .light)).foregroundStyle(.white.opacity(0.7))
+                        .font(.system(size: width < 160 ? 28 : 38, weight: .light)).foregroundStyle(.white.opacity(0.7))
                 }
-            }.frame(width: 196, height: 112).clipped()
+            }.frame(width: width, height: height).clipped()
                 .overlay(alignment: .topLeading) {
-                    if tile.last {
+                    if tile.current {
+                        Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
+                            .frame(width: 22, height: 22).background(SetbeamChrome.green, in: Circle())
+                            .padding(6).help("Current source")
+                    } else if tile.last {
                         Image(systemName: "clock").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                             .frame(width: 24, height: 24).background(.black.opacity(0.62), in: Circle())
                             .padding(8).help("Last working source")
@@ -137,15 +159,18 @@ private struct FoundSourceTile: View {
                 }
             HStack(spacing: 8) {
                 Image(systemName: tile.symbol).font(.system(size: 13)).foregroundStyle(.white.opacity(0.6))
-                Text(tile.name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Text(tile.name).font(.system(size: width < 160 ? 12 : 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
-            }.padding(.horizontal, 12).frame(width: 196, height: 40)
+            }.padding(.horizontal, width < 160 ? 9 : 12).frame(width: width, height: width < 160 ? 32 : 40)
         }.clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay {
+                if tile.current { RoundedRectangle(cornerRadius: 14).strokeBorder(SetbeamChrome.green, lineWidth: 2) }
+            }
             .contentShape(RoundedRectangle(cornerRadius: 14))
     }
 }
 
-private struct SourceTileStyle: ButtonStyle {
+struct SourceTileStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Tile(configuration: configuration)
     }
@@ -180,5 +205,22 @@ private struct SetbeamChipLabel: View {
             .foregroundStyle(.white.opacity(0.88)).padding(.horizontal, 12).frame(height: 32)
             .background(.white.opacity(0.08), in: Capsule())
             .overlay { Capsule().strokeBorder(.white.opacity(0.13), lineWidth: 1) }
+    }
+}
+
+/// A circular icon button on the dark stage and in the source switcher.
+struct RoundIconButton: View {
+    let title: String
+    let symbol: String
+    var size: CGFloat = 36
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: size * 0.42)).foregroundStyle(.white.opacity(0.88))
+                .frame(width: size, height: size)
+                .background(.white.opacity(0.08), in: Circle())
+                .overlay { Circle().strokeBorder(.white.opacity(0.13), lineWidth: 1) }
+                .contentShape(Circle())
+        }.buttonStyle(.plain).help(title).accessibilityLabel(title)
     }
 }

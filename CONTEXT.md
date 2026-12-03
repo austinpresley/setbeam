@@ -48,7 +48,7 @@ An admitted viewer's opt-in pointer over the shared picture, labeled with their 
 _Avoid_: Remote control, annotation, or cursor highlighting of the operator's own cursor.
 
 **Presenter cursor highlight**:
-An optional ring on the operator's own cursor in the selected display or application window. Turn it on with Highlight my cursor in Source Details. Its movement follows the picture's frame rate.
+An optional ring on the operator's own cursor in the selected display or application window. Turn it on with Cursor ring in Source Details. Its movement follows the picture's frame rate.
 
 **Local address**:
 A readable name ending in `.local`, such as `setbeam.local`, that viewers on the same network can use in place of the IP address in the viewing link. It exists only while sharing, keeps the link's private code, and is published by this Mac without an internet service.
@@ -77,7 +77,11 @@ The Picture, Sound, Wi-Fi and Scan steps in People while sharing. They read the 
 _Avoid_: Test My Setup, setup test.
 
 **Source Details**:
-Settings for the selected input, including capture frame rate, explicit capture sound, saved setup, and transmitter rejoin. Viewer output settings belong to the LIVE menu.
+Settings for the selected input, including capture frame rate, explicit capture sound, saved setup, and transmitter rejoin. They open from the sliders button in the source popover and apply as they change. Viewer output settings belong to the LIVE menu.
+
+**Hold shortcut**:
+System-wide keys, ⌃⌥H by default, that hold or resume viewers from any app while sharing. A brief symbol confirms the observed result and is never part of the shared picture. Choose other keys or Off in Settings → Keyboard.
+_Avoid_: Panic button, or anything suggesting it stops sharing.
 
 **Session name**:
 The title shown on this Mac and the viewer page. It is separate from a source name.

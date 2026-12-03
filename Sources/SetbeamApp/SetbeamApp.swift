@@ -22,8 +22,11 @@ import AppKit
             .defaultSize(width: 360, height: 640)
             .windowResizability(.contentMinSize)
         Settings { AppSettingsView(model: model, updater: updater) }
-        MenuBarExtra("Setbeam", systemImage: !model.joinRequests.requests.isEmpty ? "person.badge.clock" : model.state.sharing ? "dot.radiowaves.left.and.right" : "rectangle.on.rectangle") {
+        MenuBarExtra {
             SetbeamMenu(model: model, updater: updater)
+        } label: {
+            Image(nsImage: MenuBarTally.image(sharing: model.state.sharing, held: model.audiencePresentation.confirmedHold,
+                                              requests: !model.joinRequests.requests.isEmpty))
         }
     }
     private var monitorScene: some Scene {
@@ -44,7 +47,7 @@ private struct SetbeamCommands: Commands {
     @Environment(\.openSettings) private var openSettings
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
-            Button("About Setbeam") { show(.about) }.disabled(model.protectsSourceDraft)
+            Button("About Setbeam") { show(.about) }
             if updater.availability == .enabled {
                 Button(updater.waitingVersion.map { "Update Available: \($0)…" } ?? "Check for Updates…") { updater.checkForUpdates() }
                     .disabled(!updater.canCheck && updater.waitingVersion == nil)
@@ -52,14 +55,14 @@ private struct SetbeamCommands: Commands {
         }
         CommandGroup(replacing: .newItem) {}
         CommandMenu("Source") {
-            Button("Choose Source…") { main(); model.openSources() }.keyboardShortcut("o", modifiers: .command).disabled(model.protectsSourceDraft || model.busy)
-            Button("Enter Stream Address…") { main(); model.openNetworkSource() }.disabled(model.protectsSourceDraft || model.busy)
-            Button("Source Details…") { main(); model.openSourceDetails() }.disabled(model.setup == nil || model.protectsSourceDraft || model.busy)
+            Button("Choose Source…") { main(); model.openSources() }.keyboardShortcut("o", modifiers: .command).disabled(model.busy)
+            Button("Enter Stream Address…") { main(); model.openNetworkSource() }.disabled(model.busy)
+            Button("Source Details…") { main(); model.openSourceDetails() }.disabled(model.setup == nil || model.busy)
             if let previous = model.previousSourceName {
-                Button("Return to Previous Source: \(previous)") { model.returnToPreviousSource() }.disabled(model.busy || model.protectsSourceDraft)
+                Button("Return to Previous Source: \(previous)") { model.returnToPreviousSource() }.disabled(model.busy)
             }
             Divider()
-            Button("Rename Session…") { show(.rename) }.disabled(model.protectsSourceDraft)
+            Button("Rename Session…") { show(.rename) }
         }
         CommandMenu("Monitor") {
             Button(model.pipVisible ? "Hide Floating Preview" : "Show Floating Preview") { model.togglePiP() }
@@ -87,7 +90,7 @@ private struct SetbeamCommands: Commands {
                 else { sharing(model.sharingSection ?? .viewers); model.showSharingInWindow() }
             }.disabled(model.sharingInWindow && !model.sharingCanDock)
             Divider()
-            Button("Show Large Join Codes…") { main(); model.showJoinCodes() }.disabled(!model.state.sharing && model.wifiSSID.isEmpty || model.protectsSourceDraft)
+            Button("Show Large Join Codes…") { main(); model.showJoinCodes() }.disabled(!model.state.sharing && model.wifiSSID.isEmpty)
             Button("Open Join Codes in Window") { model.showJoinCodeWindow() }.disabled(!model.state.sharing && model.wifiSSID.isEmpty)
             Button("Copy Viewing Link") { model.copyLink() }.disabled(model.viewingInvitation == nil)
             Button("Show Join Requests") { model.joinRequests.show() }.disabled(model.pendingViewers.isEmpty)
@@ -107,6 +110,15 @@ private struct SetbeamMenu: View {
     @ObservedObject var updater: AppUpdater
     @Environment(\.openWindow) private var openWindow
     var body: some View {
+        // Hold or Resume leads while sharing, with the keys that work from any app.
+        if model.state.sharing {
+            Button(model.audiencePresentation.primaryTitle) { model.performAudienceAction() }
+                .disabled(!model.audiencePresentation.primaryEnabled)
+                .keyboardShortcut(model.holdShortcut.menuShortcut)
+            Button("Stop Sharing") { model.stopSharing() }.disabled(!model.canStopSharing)
+            Text("\(model.openedViewers) joined · \(model.verifiedViewers) playing")
+            Divider()
+        }
         Button("Open Setbeam") { model.reopenMonitor() }
         Text(model.title); Text(model.statusLabel)
         Divider()
@@ -122,10 +134,8 @@ private struct SetbeamMenu: View {
             }
             Divider()
         }
-        if model.state.sharing {
-            Button(model.audiencePresentation.primaryTitle) { model.performAudienceAction() }.disabled(!model.audiencePresentation.primaryEnabled)
-        } else if !model.canStopSharing { Button("Go Live") { model.startSharing() }.disabled(!model.canShare) }
-        if model.canStopSharing || model.stoppingSharing {
+        if !model.state.sharing && !model.canStopSharing { Button("Go Live") { model.startSharing() }.disabled(!model.canShare) }
+        if !model.state.sharing && (model.canStopSharing || model.stoppingSharing) {
             Button("Stop Sharing") { model.stopSharing() }.disabled(!model.canStopSharing)
         }
         Button(model.pipVisible ? "Hide Floating Preview" : "Show Floating Preview") { model.togglePiP() }.disabled(model.preview == nil)
@@ -149,6 +159,7 @@ private struct SetbeamMenu: View {
     static weak var model: SessionModel?
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.model?.launch()
+        if let model = Self.model { HoldShortcutController.shared.start(model: model) }
         DispatchQueue.main.async { Self.model?.reopenMonitor() }
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

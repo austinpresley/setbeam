@@ -6,7 +6,7 @@ import CoreImage
 import IOKit.pwr_mgt
 import SetbeamCore
 
-enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSource, incoming, join, rename, about, permissions; var id: String { rawValue } }
+enum AppSheet: String, Identifiable { case connection, networkSource, incoming, join, rename, about, permissions; var id: String { rawValue } }
 
 @MainActor final class SessionModel: ObservableObject {
     @Published var title: String { didSet { if !integration { defaults.set(title, forKey: "sessionTitle") }; publishGatewayState() } }
@@ -84,8 +84,8 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
     @Published var pipVisible = false
     @Published var sheet: AppSheet?
     private(set) var sourceCategory: SourceCategory?
-    @Published var sourceDetailsDirty = false
-    var protectsSourceDraft: Bool { sheet == .sourceDetails && sourceDetailsDirty }
+    /// Bumped to open source settings inside the source popover. Those settings apply as they change.
+    @Published var sourceDetailsRequest = 0
     @Published var sharingSection: SharingSection?
     private var lastSharingSection = SharingSection.viewers
     @Published var sharingInWindow = false
@@ -155,6 +155,10 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
     @Published private(set) var audienceQuality: AudienceQuality
     @Published private(set) var audienceFrameRate: VideoFrameRate
     @Published private(set) var screenFrameRate: VideoFrameRate
+    /// Holds and resumes from any app while sharing. The keys are a small fixed set; Off disables them.
+    @Published private(set) var holdShortcut: HoldShortcut
+    /// Another app already owns the chosen keys.
+    @Published var holdShortcutUnavailable = false
     @Published private(set) var transmitterRejoin: Bool
     /// Viewers ask to join and play only after the operator admits them.
     @Published private(set) var viewerApproval: Bool
@@ -248,6 +252,7 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
         audienceQuality = defaults.string(forKey: "audienceQuality").flatMap(AudienceQuality.init(rawValue:)) ?? .best
         audienceFrameRate = VideoFrameRate(rawValue: defaults.integer(forKey: "audienceFrameRate")) ?? .source
         screenFrameRate = VideoFrameRate(rawValue: defaults.integer(forKey: "screenFrameRate")) ?? .source
+        holdShortcut = defaults.string(forKey: "holdShortcut").flatMap(HoldShortcut.init(rawValue:)) ?? .standard
         transmitterRejoin = false
         viewerApproval = integration ? false : defaults.bool(forKey: "viewerApproval")
         sharedPointers = integration ? false : defaults.bool(forKey: "sharedPointers")
@@ -346,6 +351,12 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
         return state.monitoring && !localReady && !permissionDenied && error == nil && Date().timeIntervalSince(connectedAt) < 10
     }
     var setupRemembered: Bool { setupConfirmed && provenSetup?.id == setup?.id }
+    func setHoldShortcut(_ shortcut: HoldShortcut) {
+        holdShortcut = shortcut
+        if !integration { defaults.set(shortcut.rawValue, forKey: "holdShortcut") }
+        HoldShortcutController.shared.register(shortcut)
+    }
+    var previousSourceSetup: SourceSetup? { previousSourceName == nil ? nil : previousSource?.setup }
     var previousSourceName: String? {
         guard let previousSource, (try? previousSource.setup.source(address: previousSource.address)) != source else { return nil }
         return previousSource.setup.name
@@ -734,7 +745,6 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
     }
     @discardableResult func present(_ next: AppSheet, prepare: () -> Void = {}) -> Bool {
         if sheet == next { monitorWindow?.makeKeyAndOrderFront(nil); return true }
-        guard !protectsSourceDraft else { monitorWindow?.makeKeyAndOrderFront(nil); return false }
         prepare()
         sheet = next
         monitorWindow?.makeKeyAndOrderFront(nil)
@@ -784,12 +794,18 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
         connect(candidate, address: device.address)
     }
     func openSourceDetails() {
-        present(.sourceDetails) {
-            refreshCaptureDevices()
-            if !integration, let identity = TransmitterWiFiIdentity(setup) {
-                loadTransmitterRejoinMode(for: identity)
-                transmitterWiFiPassword = transmitterOpenNetwork ? "" : SecureSettings.read(identity.credentialAccount) ?? ""
-            }
+        guard setup != nil else { return }
+        prepareSourceDetails()
+        if sheet != nil && sheet != .connection { return }
+        sheet = nil
+        sourceDetailsRequest &+= 1
+        monitorWindow?.makeKeyAndOrderFront(nil)
+    }
+    func prepareSourceDetails() {
+        refreshCaptureDevices()
+        if !integration, let identity = TransmitterWiFiIdentity(setup) {
+            loadTransmitterRejoinMode(for: identity)
+            transmitterWiFiPassword = transmitterOpenNetwork ? "" : SecureSettings.read(identity.credentialAccount) ?? ""
         }
     }
     func openNetworkSource() {
@@ -969,7 +985,6 @@ enum AppSheet: String, Identifiable { case connection, sourceDetails, networkSou
     }
 
     func returnToPreviousSource() {
-        guard !protectsSourceDraft else { monitorWindow?.makeKeyAndOrderFront(nil); return }
         guard !busy, let previousSource else { return }
         connect(previousSource.setup, address: previousSource.address, remember: previousSource.remember)
     }

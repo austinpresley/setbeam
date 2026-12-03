@@ -1,6 +1,9 @@
 # Simpler v3 proposal, 2026-12-03
 
-Status: proposal only. No app code has changed.
+Status: Austin approved all six changes on 2026-12-03 ("implement everything")
+and they are implemented on this branch. Open questions took the recommended
+defaults: ⌃⌥H, the chat notice collapses to the lock after the first message,
+and a frame-rate change applies at once. See [status](status.md).
 
 Austin asked for another ease-of-use rethink with before/after mockups, minimal
 text and clear icons. Simpler v2 removed whole steps from setup and inviting.
