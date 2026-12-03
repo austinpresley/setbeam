@@ -1,5 +1,18 @@
 # Setbeam status
 
+## Simpler v3 proposal, 2026-12-03
+
+Austin asked for another ease-of-use rethink with before/after mockups,
+minimal text and clear icons. The [proposal](simpler-v3-proposal.md) has six
+pairs: a global Hold shortcut with a menu bar tally and confirmation HUD, a
+picture-based source switcher on the source button, a LIVE menu without Mbps
+figures or a network row, a one-row Mac chat composer, network selection
+without Apply, and source settings without Save. Befores 3 to 5 are Simpler
+v2 QA captures; befores 1, 2 and 6 are redrawn from the current SwiftUI code
+and marked as such. Afters are HTML mockups under ignored
+`design/mockups/simpler-v3/`. Design only: no app source changed, and no
+checks were run because no behavior changed.
+
 ## Opt-in media paths, 2026-11-29
 
 Quit Setbeam first, then run the developer build from the folder containing
