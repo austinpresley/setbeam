@@ -3,11 +3,11 @@
   <h1>Setbeam</h1>
   <p><strong>Monitor on your Mac. Share with the set.</strong></p>
   <p>Receive a computer display or camera feed.<br>Give nearby viewers a link to watch in their browser.</p>
-  <p><strong>0.3.2 · Build 44</strong> &nbsp; / &nbsp; Apple Silicon &nbsp; / &nbsp; macOS 14+</p>
+  <p><strong>0.3.3 · Build 45</strong> &nbsp; / &nbsp; Apple Silicon &nbsp; / &nbsp; macOS 14+</p>
   <p>
-    <a href="https://github.com/austinpresley/setbeam/releases/download/v0.3.2-build44/Setbeam-0.3.2-build44.dmg"><strong>Download for Mac</strong></a> &nbsp;·&nbsp;
+    <a href="https://github.com/austinpresley/setbeam/releases/download/v0.3.3-build45/Setbeam-0.3.3-build45.dmg"><strong>Download for Mac</strong></a> &nbsp;·&nbsp;
     <a href="docs/getting-started.md">Setup guide</a> &nbsp;·&nbsp;
-    <a href="docs/releases/0.3.2-build44.md">What's new</a>
+    <a href="docs/releases/0.3.3-build45.md">What's new</a>
   </p>
   <p><sub>Developer prerelease. Notarized by Apple; updates arrive in the app.</sub></p>
 </div>
@@ -20,7 +20,7 @@
 
 <p align="center"><sub>The native Mac app in light and dark appearances. All pictures below use labeled, fictional sample media.</sub></p>
 
-Build 44 adds the Go Live workflow, faster viewer startup and Hold, and lighter video processing. Build 41 and later can update in the app. Install build 44 by hand if you use build 40 or earlier. [Read the release notes](docs/releases/0.3.2-build44.md).
+Build 45 adds a global Hold shortcut, a source switcher with previews, and settings that apply as you change them. Build 41 and later can update in the app. Install build 45 by hand if you use build 40 or earlier. [Read the release notes](docs/releases/0.3.3-build45.md).
 
 ## Your picture stays on the Mac
 
@@ -53,7 +53,7 @@ Setbeam receives each source once. The main window, floating preview, and shared
 
 ## Up and running
 
-1. [Download build 44](https://github.com/austinpresley/setbeam/releases/tag/v0.3.2-build44), open the disk image, and drag **Setbeam** to Applications.
+1. [Download build 45](https://github.com/austinpresley/setbeam/releases/tag/v0.3.3-build45), open the disk image, and drag **Setbeam** to Applications.
 2. Open Setbeam and choose a source.
 3. Click **Go Live**, then share the Watch code or link from People.
 
@@ -80,8 +80,9 @@ Hosted CI is disabled. Tests, builds, and packaging checks run locally.
 ## Dedicated TV receiver development
 
 The [native Android TV receiver](receiver/README.md) pairs with a Setbeam Mac,
-asks to join automatically, and plays after the operator admits it. Use Setbeam build 44 with the receiver. Enable Ask first, local address and
-short address for assisted pairing.
+asks to join automatically, and plays after the operator admits it. Use Setbeam
+build 44 or later with the receiver. Enable Ask first, local address and short
+address for assisted pairing.
 
 The receiver includes a [reversible startup setup tool](receiver/docs/startup.md).
 Automatic startup depends on the device's firmware. Physical onn compatibility,
