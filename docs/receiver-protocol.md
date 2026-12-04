@@ -185,6 +185,9 @@ refused for that ask path.
 paused background ready holding`. `revision` is the publisher revision the
 receiver is actually playing, or `-1`. Include `name` only if it equals the
 name already sent; under approval the gateway ignores renames.
+Optional `"screen":{"width":1180,"height":820}` is the receiver's screen as it
+is held, 100 to 16384 on each side. The Mac keeps it only for an admitted
+session and uses it only to offer a New screen of that shape; omit it if unknown.
 
 Response is always 200 for valid JSON:
 `{"ok":true,"admission":"admitted","chatLastID":12}` or

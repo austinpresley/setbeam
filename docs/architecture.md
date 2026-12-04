@@ -356,6 +356,14 @@ tries a final nonblocking drain, then closes a still-blocked pipe and enters
 source recovery. The deadline runs on the capture queue, including when no
 more frames arrive. The display-mode checks continue during the stall.
 
+## New screen
+
+VirtualScreens adds a display to this Mac in a viewer device's shape. `SBVirtualScreen`, a small Objective-C target, wraps CoreGraphics' undocumented `CGVirtualDisplay` classes. It finds them with `NSClassFromString` and never references their symbols, so a macOS release that removes them disables New screen instead of stopping Setbeam from launching. Presets and custom sizes are `VirtualScreenSpec` values in SetbeamCore. Each spec has a fixed vendor, product and serial number, so the same preset gets the same display UUID on every launch, and saved setups and the macOS arrangement still match.
+
+Once AppKit lists the new display, SessionModel connects it as an ordinary This Mac's screen source by UUID. Capture, previews, Hold and sharing are unchanged, and no new process or media path is added. The display belongs to the Setbeam process: releasing it, quitting or a crash removes it, and macOS moves its windows to the remaining displays. Removing the current source's screen first switches to the previous source or another display. Titled Setbeam windows that land on an added screen move back to a visible display. If an added screen becomes the main display while another display is active, the other display becomes main again. On a Mac with no other active display the added screen is the only one; this replaced a monitorless Mac's 1920 by 1080 display during development.
+
+An admitted viewer's heartbeat may report its screen as held. ViewerScreen validates it, the ledger keeps it only while the session is admitted, and the New screen page offers it as a one-click match: the nearest preset within 2%, or that shape at Retina or standard density within capture limits.
+
 ## One application window
 
 An application window is a peer of a whole display. MacScreenCapture captures it through the same in-app SCStream, ScreenEncoder, VideoPipeWriter, and supervised screen-input FFmpeg, so one capture supplies the local relay, native main and floating previews, and the audience encode. `SCContentFilter(desktopIndependentWindow:)` captures only that window, wherever it moves and whatever covers it, so the desktop, other windows, and Setbeam's own windows never enter the picture. The window's pixel size when capture starts, within the 3840 by 2160 bound, sets the stream size. A later resize is scaled to fit whole inside that size, never cropped; ScreenCaptureKit leaves the remainder black. The saved capture frame rate sets the maximum cadence, up to 30 fps. Identical frames use the same refresh schedule as a still display. The source has no sound.

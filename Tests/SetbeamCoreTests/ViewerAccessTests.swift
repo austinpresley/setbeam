@@ -295,6 +295,29 @@ final class ViewerAccessLedgerTests: XCTestCase {
         }
     }
 
+    func testOnlyAdmittedViewersReportTheirScreenShape() throws {
+        var ledger = ViewerAccessLedger()
+        ledger.setApproval(true)
+        let request = try XCTUnwrap(joined(ledger.join(pass: nil, name: "Sam", asking: true,
+            color: nil, mobile: true, local: false, now: now)))
+        let session = ViewerSession(token: "test", title: "Studio", sample: true, state: .live,
+            playback: PlaybackDescriptor(origin: "http://127.0.0.1:8889", path: "live", user: "guest", password: "test"))
+        let ipad = ViewerScreen(json: ["width": 1180, "height": 820])
+        _ = ledger.heartbeat(request.pass, playing: false, health: .connecting, revision: 0,
+            name: .none, mobile: true, local: false, now: now, screen: ipad)
+        XCTAssertNil(ledger.activity(session: session, now: now).first?.screen, "Pending reports are ignored")
+        XCTAssertTrue(ledger.approve(number: request.number, now: now))
+        _ = ledger.heartbeat(request.pass, playing: false, health: .connecting, revision: 0,
+            name: .none, mobile: true, local: false, now: now, screen: ipad)
+        XCTAssertEqual(ledger.activity(session: session, now: now).first?.screen, ViewerScreen(width: 1180, height: 820))
+        // A page that stops reporting, or reports nonsense, offers no shape.
+        _ = ledger.heartbeat(request.pass, playing: false, health: .connecting, revision: 0,
+            name: .none, mobile: true, local: false, now: now, screen: ViewerScreen(json: ["width": 1180.5, "height": true]))
+        XCTAssertNil(ledger.activity(session: session, now: now).first?.screen)
+        XCTAssertNil(ViewerScreen(json: ["width": 20, "height": 820]))
+        XCTAssertNil(ViewerScreen(json: "1180x820"))
+    }
+
     func testMeasurementValidationKeepsOnlyReportedNumbers() throws {
         let data = Data(#"{"ageMs":0,"width":1920.5,"height":1080,"fps":true,"droppedFrames":0}"#.utf8)
         let sample = try XCTUnwrap(ViewerMeasurements(json: JSONSerialization.jsonObject(with: data), receivedAt: now))

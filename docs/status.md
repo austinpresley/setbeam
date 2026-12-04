@@ -1,5 +1,101 @@
 # Setbeam status
 
+## Automatic update installation, 2026-12-03
+
+Public build 45 checks daily for signed updates and asks the operator to
+install. The checkout adds **Install updates automatically** in Settings →
+Updates, on by default in release builds. Sparkle downloads in the background
+and installs after normal Quit. Turning off automatic checks also pauses
+automatic installation. Both preferences use Sparkle's saved settings.
+Build 40 in Austin's Applications folder predates the updater and needs a
+one-time manual install of a newer release.
+
+A Developer ID QA package from `a1275da` passed the package audit and native
+Settings checks in light and dark. Both toggles started on, disabling automatic
+checks disabled the install toggle, and the install preference survived relaunch.
+The signed loopback update installed on Quit using the bundled defaults, and all
+209 installed files matched the signed disk image. A second run downloaded
+during a loopback sample share. Canceling Quit kept the share live, and
+confirming Quit installed the update. Results are in `build/automatic-updates/`.
+The automatic-install change is pending public release.
+
+Local `scripts/check.sh` passed 424 XCTest cases with nine opt-in skips,
+39 Python checks, 90 Node checks, the preview bridge, and the Pyro H and
+media probes. The source-recovery probe then stopped with `The video service
+could not start.` MediaMTX logged `listen tcp :50295: bind: address already in
+use`. The recovery probe passed both RTMP and RTSP reconnect checks on retry.
+The seven remaining probes passed individually on their first runs. Results are
+in `build/automatic-updates/check.log` and `build/automatic-updates/rechecks/`.
+These were local software checks with no physical hardware validation.
+
+## New screen, 2026-12-03
+
+Austin approved the [New screen proposal](new-screen-proposal.md) ("Let's do
+it"). Open questions took the recommended defaults: no mirror mode, and an
+added screen is recreated only on request.
+
+- A dashed New screen tile follows the found sources in the source switcher and
+  on the empty stage (which shows one fewer found source to keep its width).
+  It opens a page in the same popover: landscape or portrait, iPad 11″,
+  iPad 13″, MacBook, iPhone, TV and Custom, each drawn at its true shape, with
+  the pixel size in its tooltip. One click adds the screen and selects it;
+  while sharing, the existing pause → play mark shows that viewers are held.
+- Custom takes width and height (480 to 3840 each, at most 3840 × 2160 in
+  total), a keep-shape lock and a Retina switch.
+- The added screen is a normal display tile with its device icon and an eject
+  button. Removing the current source's screen first returns to the previous
+  source or another display. A dismissable "Move windows here" hint sits over
+  a newly added screen; its tooltip names the green-button Move menu.
+- Admitted viewers' pages now report their screen as held in the heartbeat
+  (`screen`, optional). The New screen page offers each such viewer as a chip
+  that makes a matching screen.
+- `SBVirtualScreen` (new Objective-C target) wraps the undocumented
+  `CGVirtualDisplay` classes and looks them up at run time, so their removal
+  hides New screen rather than breaking launch. The iPhone preset is
+  2560 × 1180 rather than the phone's 2556 × 1179, because Retina modes and the
+  encoder need even sizes; a new test caught this.
+
+Automated: `swift test` passed 430 XCTest cases with nine opt-in skips (175
+app, 251 core, four probe), including new preset, identity, custom-size,
+viewer-match and ledger tests. The viewer checks passed (77 recovery,
+14 pointers), including a new heartbeat screen-shape check. See
+`build/logs/new-screen-swift-tests.log`. `scripts/check.sh` then passed its
+Python, Node, preview-bridge and Swift stages and eight probes (Pyro H, media
+13 checks, recovery, viewer access, local address, short address, source
+switching, formats) before the run hit a ten-minute command limit during the
+frame-rate probe. The frame-rate (9) and keyframe-burst probes then passed
+when run on their own. See `build/logs/new-screen-check.log` and the probe logs.
+
+Physical, on this Mac (an M6 Mac whose only display is a 1920 × 1080 display),
+with Austin's go-ahead. A standalone program first showed the wrapper makes a
+2360 × 1640 display (1180 × 820 points at 2x) with the same UUID on repeat
+creations, removed on release. On this Mac the added display **replaces** the
+1920 × 1080 display rather than extending it, so every window moves onto it;
+Austin's installed Setbeam was live during these short tests.
+
+The first app run failed with "This Mac could not add a screen": the display
+UUID is not available immediately after creation. Creation now waits up to
+four seconds for the UUID and the AppKit listing, and the session log records
+the failing step (`screen.add.failed`). In the isolated QA copy
+(`build/new-screen/qa/check-new-screen.py`, run `run-767c5deb`), iPad 11″ from
+the empty stage was monitored 2.8 s after the click. System Information listed
+"iPad 11″ (Setbeam)" at 2360 × 1640, "Move windows here" appeared, and ffprobe
+read 2360 × 1640 H.264 on both the local relay and, after Go Live (this Mac
+only), the live output. Eject while it was the only display showed "Choose
+another source before removing this screen." After Play sample (which held
+viewers), eject removed the screen and the 1920 × 1080 display returned.
+The QA app's children were gone after it exited. The quit waited at the
+existing "Quit and end sharing?" alert and the script then ended the app.
+Because all windows had moved to the new screen, the monitored picture showed
+Austin's desktop; those captures were deleted, and only the preset-page capture
+is kept. The source button showed the generic display icon; it now uses the
+device icon, verified by build only. Accessibility names on the preset page were checked.
+
+Not tested: a Mac with a separate monitor (extend rather than replace, and the
+menu bar handoff), the green-button Move menu, Custom and portrait, viewer
+chips with a real device, and any physical iPad, phone or TV. Encoding at
+2752 × 2064 was not measured.
+
 ## Simpler v3 implementation, 2026-12-03
 
 Austin approved all six Simpler v3 changes ("implement everything"). The open

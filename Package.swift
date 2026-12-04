@@ -18,9 +18,10 @@ let package = Package(
             .linkedFramework("IOSurface"), .linkedLibrary("bsm")
         ]),
         .target(name: "SetbeamCore", dependencies: ["SetbeamPreviewIPC"]),
+        .target(name: "SetbeamVirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics")]),
         .executableTarget(
             name: "SetbeamApp",
-            dependencies: ["SetbeamCore", "SetbeamPreviewIPC", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["SetbeamCore", "SetbeamPreviewIPC", "SetbeamVirtualDisplay", .product(name: "Sparkle", package: "Sparkle")],
             resources: [.copy("Resources")],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),

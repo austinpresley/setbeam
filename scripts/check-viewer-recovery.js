@@ -75,7 +75,9 @@ function browser(options = {}) {
   const state = {state: 'live', title: 'Recovery test', revision: 1};
   const context = {
     document: {getElementById: element, createElement: create, pictureInPictureEnabled: !!options.pip, hidden: false, addEventListener(name, fn) { listeners[name] = fn; }, body: {id: 'body'}},
-    matchMedia: query => ({matches: query === '(pointer: fine)' && !!options.finePointer}),
+    matchMedia: query => ({matches: query === '(pointer: fine)' ? !!options.finePointer
+      : query === '(orientation: portrait)' && !!options.portrait}),
+    ...(options.screen ? {screen: options.screen} : {}),
     navigator: {userAgent: 'test'}, crypto: {randomUUID: () => uuidCounter++ === 0 ? 'viewer-test' :
       '00000000-0000-4000-8000-' + String(uuidCounter).padStart(12, '0')},
     sessionStorage: {getItem(key) { return storage.get(key); }, setItem(key, value) { storage.set(key, value); }, removeItem(key) { storage.delete(key); }},
@@ -318,6 +320,19 @@ test('pushed state replaces polling, and pushed Hold and Stop close media', asyn
   await b.push({...b.state, state: 'stopped'});
   assert.equal(b.elements.get('state').textContent, 'Sharing ended');
   assert.equal(b.count('state.json'), polled);
+});
+
+test('heartbeats report the screen as the device is held, and nothing when it is unknown', async () => {
+  // iPadOS reports its screen in one orientation whichever way the iPad is held.
+  for (const [portrait, expected] of [[false, {width: 1180, height: 820}], [true, {width: 820, height: 1180}]]) {
+    const b = browser({eventSource: true, screen: {width: 820, height: 1180}, portrait}); await b.settle(); await b.push();
+    await b.track(); await b.settle();
+    assert.deepEqual(b.heartbeats.at(-1).screen, expected);
+  }
+  const unknown = browser({eventSource: true}); await unknown.settle(); await unknown.push();
+  await unknown.track(); await unknown.settle();
+  assert.ok(unknown.heartbeats.length > 0, 'a missing screen never stops the heartbeat');
+  assert.equal(unknown.heartbeats.at(-1).screen, undefined);
 });
 
 test('heartbeats every 3 s while state is pushed, and at once when playback changes', async () => {

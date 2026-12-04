@@ -7,16 +7,37 @@ import SetbeamCore
 struct SourceStartView: View {
     @ObservedObject var model: SessionModel
     @StateObject private var displayPreviews = DisplaySourcePreviews()
+    @State private var page = SourcePopoverPage.sources
 
     private static let maxTiles = 4
 
     var body: some View {
+        switch page {
+        case .newScreen:
+            NewScreenPicker(model: model, back: { page = .sources }, custom: { page = .customScreen }, done: { page = .sources })
+                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+        case .customScreen:
+            CustomScreenView(model: model, back: { page = .newScreen }, done: { page = .sources })
+                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+        case .sources, .details: sources
+        }
+    }
+
+    private var sources: some View {
         VStack(spacing: 28) {
             HStack(spacing: 16) {
                 ForEach(tiles) { tile in
                     Button(action: tile.action) { FoundSourceTile(tile: tile, previews: displayPreviews) }
                         .buttonStyle(SourceTileStyle())
                         .help(tile.help).accessibilityLabel(tile.accessibilityLabel)
+                        .overlay(alignment: .topTrailing) {
+                            if let id = tile.madeScreen { RemoveScreenButton { model.removeScreen(id) }.disabled(model.busy) }
+                        }
+                }
+                if VirtualScreens.shared.supported {
+                    Button { page = .newScreen } label: { NewScreenTile(width: 196) }
+                        .buttonStyle(SourceTileStyle())
+                        .help("Add a screen shaped like a viewer's device").accessibilityLabel("New screen")
                 }
             }
             HStack(spacing: 10) {
@@ -42,7 +63,7 @@ struct SourceStartView: View {
             .onDisappear { displayPreviews.clear() }
     }
 
-    private var tiles: [FoundSource] { FoundSources.tiles(model, limit: Self.maxTiles) }
+    private var tiles: [FoundSource] { FoundSources.tiles(model, limit: Self.maxTiles - (VirtualScreens.shared.supported ? 1 : 0)) }
 
     private func roundButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         RoundIconButton(title: title, symbol: symbol, action: action)
@@ -57,6 +78,8 @@ struct FoundSource: Identifiable {
     var artwork: String?
     var last = false
     var current = false
+    /// The display ID of a screen Setbeam added, which the tile can remove.
+    var madeScreen: String?
     let help: String
     let action: () -> Void
 
@@ -89,11 +112,15 @@ struct FoundSource: Identifiable {
                                       last: true, help: "Return to \(previous.name)") { model.returnToPreviousSource() })
         }
         for display in model.screenDisplays {
-            let setup = SourceSetup(kind: .macScreen, name: "This Mac's screen · \(display.name)", videoID: display.id, deviceName: display.name)
+            let made = VirtualScreens.shared.spec(for: display.id)
+            let name = made?.name ?? display.name
+            let setup = SourceSetup(kind: .macScreen, name: "This Mac's screen · \(name)", videoID: display.id, deviceName: display.name)
             let last = saved.map { SourceChooserSelection.matches($0, setup) } ?? false
             let now = isCurrent(setup)
-            result.append(FoundSource(id: "display-\(display.id)", name: display.name, symbol: "display", display: display, last: last && !now,
-                                      current: now, help: "Monitor \(display.name), the entire display. No audio.") {
+            result.append(FoundSource(id: "display-\(display.id)", name: name, symbol: made?.symbol ?? "display", display: display, last: last && !now,
+                                      current: now, madeScreen: made == nil ? nil : display.id,
+                                      help: made.map { "Monitor the \($0.name) screen Setbeam added (\($0.summary)). No audio." }
+                                        ?? "Monitor \(display.name), the entire display. No audio.") {
                 guard !now else { return }
                 if let saved, last { model.restore(saved) } else { model.connect(setup) }
             })
@@ -123,7 +150,7 @@ struct FoundSource: Identifiable {
         case .accsoon, .network, .incoming: return "antenna.radiowaves.left.and.right"
         case .macWindow: return "macwindow"
         case .capture: return "video"
-        case .macScreen: return "display"
+        case .macScreen: return VirtualScreens.shared.spec(for: setup.videoID)?.symbol ?? "display"
         case .sample: return "play.rectangle"
         }
     }

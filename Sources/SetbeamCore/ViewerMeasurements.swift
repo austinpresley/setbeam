@@ -26,13 +26,13 @@ public struct ViewerMeasurements: Sendable {
         guard self.width != nil || framesPerSecond != nil || droppedFrames != nil else { return nil }
     }
 
-    private static func number(_ value: Any?, in range: ClosedRange<Double>) -> Double? {
+    static func number(_ value: Any?, in range: ClosedRange<Double>) -> Double? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
               range.contains(number.doubleValue) else { return nil }
         return number.doubleValue
     }
 
-    private static func integer(_ value: Any?, in range: ClosedRange<Double>) -> Int? {
+    static func integer(_ value: Any?, in range: ClosedRange<Double>) -> Int? {
         number(value, in: range).flatMap { Int(exactly: $0) }
     }
 }

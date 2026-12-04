@@ -38,6 +38,8 @@ public struct ViewerActivity: Sendable, Identifiable {
     public var admittedAt: Date? = nil
     public var playbackUpdatedAt: Date? = nil
     public var measurements: ViewerMeasurements? = nil
+    /// Reported by an admitted viewer's page, for a New screen in the same shape.
+    public var screen: ViewerScreen? = nil
 
     var ledgerIdentity: UUID? = nil
 
@@ -617,7 +619,8 @@ public final class ViewerGateway: @unchecked Sendable {
                 let measurements = playing && health.canShowMeasurements && revision == session.revision && session.state == .live
                     ? ViewerMeasurements(json: data["measurements"], receivedAt: now) : nil
                 let record = ledger.heartbeat(pass, playing: playing, health: health, revision: revision, name: name,
-                    color: PointerColor.validated(data["color"]), mobile: mobile, local: local, now: now, measurements: measurements)
+                    color: PointerColor.validated(data["color"]), mobile: mobile, local: local, now: now, measurements: measurements,
+                    screen: ViewerScreen(json: data["screen"]))
                 var response: [String: Any] = ["ok": record != nil, "admission": record?.admission.rawValue ?? "unknown"]
                 if record?.admission == .admitted, session.state != .stopped {
                     response["chatLastID"] = chat.lastMessageID

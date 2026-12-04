@@ -602,7 +602,7 @@
     heartbeatAgain = false; heartbeatAt = Date.now(); reportedPlaying = playing();
     sampleHealth();
     const body = {pass, mobile: mobile(), playing: reportedPlaying, health: viewerHealth(),
-      revision: displayedRevision ?? -1, color: viewerColor};
+      revision: displayedRevision ?? -1, color: viewerColor, screen: screenShape()};
     const ageMs = Date.now() - measuredAt;
     if (measurements && reportedPlaying && !document.hidden && !playBlocked && ageMs >= 0 && ageMs < statsFreshFor) {
       body.measurements = {...measurements, ageMs};
@@ -639,6 +639,17 @@
     resetMedia();
   }
   const mobile = () => /iPhone|iPad|Android/.test(navigator.userAgent);
+  // The screen as the device is held, so the Mac can offer a New screen of the same shape.
+  // Phones and tablets report screen size in one fixed orientation.
+  // Reporting is optional and must never stop a heartbeat.
+  const screenShape = () => {
+    try {
+      const width = Math.round(globalThis.screen?.width), height = Math.round(globalThis.screen?.height);
+      if (!(width > 0 && height > 0)) return undefined;
+      const portrait = globalThis.matchMedia?.('(orientation: portrait)')?.matches ?? height >= width;
+      return portrait === (height >= width) ? {width, height} : {width: height, height: width};
+    } catch { return undefined; }
+  };
   const post = body => ({method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   function join() {
     if (!running() || requests.has('join') || (access === 'admitted' && admissionConfirmed && mediaReady) ||

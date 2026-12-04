@@ -127,7 +127,9 @@ struct MainView: View {
             if model.setup == nil { model.openSources() } else { sourcePage = .sources; togglePopover(.source) }
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: model.setup?.kind == .sample ? "play.rectangle" : model.setup == nil ? "rectangle.on.rectangle" : SourceCategory.initial(for: model.setup).symbol)
+                Image(systemName: model.setup?.kind == .sample ? "play.rectangle" : model.setup == nil ? "rectangle.on.rectangle"
+                      : (model.setup?.kind == .macScreen ? VirtualScreens.shared.spec(for: model.setup?.videoID)?.symbol : nil)
+                      ?? SourceCategory.initial(for: model.setup).symbol)
                 Text(model.setup == nil ? "Choose source" : model.sourceLabel).lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
             }.font(.system(size: 13, weight: model.setup == nil ? .medium : .semibold))
@@ -172,6 +174,14 @@ struct MainView: View {
                         .foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 4)
                         .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 5)).padding(12)
                         .accessibilityLabel("Sample media")
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let id = model.virtualScreenHint, model.setup?.kind == .macScreen,
+                   model.setup?.videoID?.caseInsensitiveCompare(id) == .orderedSame, !showingSourceRecovery {
+                    MoveWindowsHint(screenName: VirtualScreens.shared.spec(for: id)?.systemName ?? "this screen") {
+                        model.virtualScreenHint = nil
+                    }.padding(.bottom, 22)
                 }
             }
     }

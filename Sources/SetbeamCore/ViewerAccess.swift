@@ -46,6 +46,7 @@ struct ViewerAccessLedger {
         var lastSeen: Date
         var playbackUpdatedAt: Date?
         var measurements: ViewerMeasurements?
+        var screen: ViewerScreen?
         var reader: ViewerReader?
         /// True once this session's media credential is accepted by the media server.
         var mediaReady: Bool
@@ -141,12 +142,13 @@ struct ViewerAccessLedger {
     /// a session admitted unnamed before approval may set its first label, as with `setName`.
     /// A color is a label too, so a session may change it at any time, including under approval.
     mutating func heartbeat(_ pass: String, playing: Bool, health: ViewerHealth, revision: Int, name: String??, color: PointerColor? = nil,
-                            mobile: Bool, local: Bool, now: Date, measurements: ViewerMeasurements? = nil) -> Record? {
+                            mobile: Bool, local: Bool, now: Date, measurements: ViewerMeasurements? = nil, screen: ViewerScreen? = nil) -> Record? {
         prune(now: now)
         guard var record = records[pass] else { return nil }
         record.lastSeen = now; record.mobile = mobile; record.local = local
         if let color { record.color = color }
         if record.admission == .admitted {
+            record.screen = screen
             record.playing = playing; record.health = health; record.revision = revision
             record.playbackUpdatedAt = now
             record.measurements = record.mediaReady ? measurements : nil
@@ -263,7 +265,7 @@ struct ViewerAccessLedger {
                     admission: record.admission, color: record.color, joinedAt: record.joinedAt, shortAddress: record.shortAddress,
                     updatesMissing: admitted && age >= Self.visibleFor, mobile: record.mobile,
                     admittedAt: record.admittedAt, playbackUpdatedAt: currentRevision ? record.playbackUpdatedAt : nil,
-                    measurements: measurements, ledgerIdentity: identity)
+                    measurements: measurements, screen: admitted ? record.screen : nil, ledgerIdentity: identity)
             }.sorted { $0.number < $1.number }
     }
 

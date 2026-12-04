@@ -31,6 +31,10 @@ Temporarily replacing the audience's feed with a holding state and silence while
 **This Mac's screen**:
 A selected display of the receiving Mac, captured with its cursor and without Setbeam's own windows. This input has no sound.
 
+**New screen**:
+A display Setbeam adds to this Mac in the shape of a viewer's device, such as an iPad, then monitors as This Mac's screen. Nobody sees it directly; windows reach it through the green-button Move menu or by dragging past a display edge. It lasts while Setbeam runs and is removed with the eject button.
+_Avoid_: Dummy display, virtual monitor, or mirror, for this screen.
+
 **Application window**:
 One window of another application on the receiving Mac, captured by itself with its cursor and without the desktop or other windows. It is identified by its window number and owning process, never by title. This input has no sound.
 _Avoid_: App sharing, for capturing every window of an application.

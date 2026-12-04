@@ -132,6 +132,8 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
     @Published var wifiPassword = ""
     @Published private(set) var viewingWiFiPasswordAvailable = true
     @Published var screenDisplays: [MacDisplay] = []
+    /// A screen Setbeam just added, until the operator dismisses its hint or selects another source.
+    @Published var virtualScreenHint: String?
     /// Observed for a selected window only. Never used to choose a different window.
     @Published private(set) var windowPresence: MacWindowPresence?
     @Published private(set) var windowTitle: String?
@@ -987,6 +989,48 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
     func returnToPreviousSource() {
         guard !busy, let previousSource else { return }
         connect(previousSource.setup, address: previousSource.address, remember: previousSource.remember)
+    }
+
+    /// Adds a screen shaped like the viewers' device and makes it the source. While sharing,
+    /// the switch holds viewers like any other source change.
+    func createScreen(_ spec: VirtualScreenSpec) {
+        guard !busy, !shuttingDown else { return }
+        busy = true; error = nil
+        Task {
+            let id: String
+            do { id = try await VirtualScreens.shared.create(spec) }
+            catch { busy = false; self.error = error.localizedDescription; return }
+            busy = false
+            guard !shuttingDown else { return }
+            refreshCaptureDevices()
+            virtualScreenHint = id
+            connect(SourceSetup(kind: .macScreen, name: "This Mac's screen · \(spec.name)", videoID: id, deviceName: spec.systemName))
+        }
+    }
+
+    /// Removes a screen Setbeam added. The current source first moves to the previous source or
+    /// another display, so capture never loses its display during a session.
+    func removeScreen(_ id: String) {
+        guard !busy else { return }
+        func isScreen(_ setup: SourceSetup?) -> Bool {
+            setup?.kind == .macScreen && setup?.videoID?.caseInsensitiveCompare(id) == .orderedSame
+        }
+        if virtualScreenHint == id { virtualScreenHint = nil }
+        guard isScreen(setup), state.monitoring else {
+            VirtualScreens.shared.remove(id); refreshCaptureDevices(); return
+        }
+        if let previousSource, !isScreen(previousSource.setup) {
+            returnToPreviousSource()
+        } else if let display = screenDisplays.first(where: { VirtualScreens.shared.spec(for: $0.id) == nil }) {
+            connect(SourceSetup(kind: .macScreen, name: "This Mac's screen · \(display.name)", videoID: display.id, deviceName: display.name))
+        } else {
+            error = "Choose another source before removing this screen."; return
+        }
+        Task {
+            while busy { try? await Task.sleep(for: .milliseconds(100)) }
+            guard !isScreen(setup) else { return }
+            VirtualScreens.shared.remove(id); refreshCaptureDevices()
+        }
     }
     private static func deniedPermission(for candidate: SourceSetup) async -> PermissionKind? {
         if candidate.kind.isMacCapture {

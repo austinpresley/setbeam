@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import SetbeamCore
 
-enum SourcePopoverPage { case sources, details }
+enum SourcePopoverPage { case sources, details, newScreen, customScreen }
 
 /// The source button opens the sources this Mac sees as pictures, so switching is one click.
 /// Switching while sharing still puts viewers on Hold until the operator resumes.
@@ -18,6 +18,8 @@ struct MonitorSourcePopover: View {
             switch page {
             case .sources: sources
             case .details: SourceDetailsView(model: model) { page = .sources }.id(model.setup?.id)
+            case .newScreen: NewScreenPicker(model: model, back: { page = .sources }, custom: { page = .customScreen }, done: dismiss)
+            case .customScreen: CustomScreenView(model: model, back: { page = .newScreen }, done: dismiss)
             }
         }.environment(\.colorScheme, .dark)
             .background(DarkPopoverAppearance().frame(width: 0, height: 0))
@@ -33,6 +35,14 @@ struct MonitorSourcePopover: View {
                         FoundSourceTile(tile: tile, previews: displayPreviews, width: 128)
                     }.buttonStyle(SourceTileStyle()).disabled(model.busy && !tile.current)
                         .help(tile.current ? "Current source" : tile.help).accessibilityLabel(tile.accessibilityLabel)
+                        .overlay(alignment: .topTrailing) {
+                            if let id = tile.madeScreen { RemoveScreenButton { model.removeScreen(id) }.disabled(model.busy) }
+                        }
+                }
+                if VirtualScreens.shared.supported {
+                    Button { page = .newScreen } label: { NewScreenTile(width: 128) }
+                        .buttonStyle(SourceTileStyle()).disabled(model.busy)
+                        .help("Add a screen shaped like a viewer's device").accessibilityLabel("New screen")
                 }
             }
             HStack(spacing: 8) {
@@ -45,16 +55,7 @@ struct MonitorSourcePopover: View {
                         .disabled(model.busy)
                 }
                 Spacer(minLength: 8)
-                if model.state.sharing {
-                    HStack(spacing: 4) {
-                        Image(systemName: "pause.fill"); Image(systemName: "arrow.right"); Image(systemName: "play.fill")
-                    }.font(.system(size: 9, weight: .bold)).foregroundStyle(SetbeamChrome.amberText)
-                        .padding(.horizontal, 9).frame(height: 24)
-                        .background(SetbeamChrome.amber.opacity(0.18), in: Capsule())
-                        .help("Switching puts viewers on Hold. Resume after checking the new picture.")
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Switching puts viewers on Hold until you resume")
-                }
+                if model.state.sharing { HoldOnSwitchNote() }
                 RoundIconButton(title: "Rename session", symbol: "pencil", size: 32) { show(.rename) }
                 RoundIconButton(title: "Source settings", symbol: "slider.horizontal.3", size: 32) {
                     model.prepareSourceDetails(); page = .details
