@@ -7,6 +7,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Signed Setbeam updates for Apple Silicon Macs.</description>
     <language>en</language>
     <item>
+      <title>Setbeam 0.3.3 build 45</title>
+      <pubDate>Thu, 03 Dec 2026 23:58:50 GMT</pubDate>
+      <sparkle:version>45</sparkle:version>
+      <sparkle:shortVersionString>0.3.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://github.com/austinpresley/setbeam/releases/tag/v0.3.3-build45</sparkle:fullReleaseNotesLink>
+      <description>&lt;p&gt;Apple Silicon, macOS 14 or later.&lt;/p&gt;
+&lt;ul&gt;&lt;li&gt;Press Control–Option–H to hold or resume sharing from any app. Setbeam’s menu bar icon shows whether the share is live or on hold. Change or disable the shortcut in **Settings → Keyboard**.&lt;/li&gt;&lt;li&gt;Click the source button to see found sources as previews and switch between them. Open **Source Details** from the same menu to change settings as you work.&lt;/li&gt;&lt;li&gt;The **LIVE** menu brings viewer approval and pointer controls together. Choose the viewing network in **Settings → Network**.&lt;/li&gt;&lt;li&gt;The Mac chat composer fits on one row. The chat privacy notice stays in view until the first message arrives.&lt;/li&gt;&lt;li&gt;Setbeam does less work while a screen is still, a preview is waiting to redraw, or chat and pointers are idle. Browser viewers recover more reliably after a brief interruption.&lt;/li&gt;&lt;/ul&gt;
+&lt;h3&gt;Install&lt;/h3&gt;
+&lt;p&gt;Open the disk image and drag Setbeam to Applications. If you’re on build 41 or later, choose **Setbeam → Check for Updates…**. Builds 40 and earlier need a manual install.&lt;/p&gt;
+&lt;p&gt;See the &lt;a href="https://github.com/austinpresley/setbeam/blob/v0.3.3-build45/docs/getting-started.md"&gt;setup guide&lt;/a&gt; and &lt;a href="https://github.com/austinpresley/setbeam/blob/v0.3.3-build45/docs/hardware-tests.md"&gt;physical test record&lt;/a&gt;.&lt;/p&gt;</description>
+      <enclosure url="https://github.com/austinpresley/setbeam/releases/download/v0.3.3-build45/Setbeam-0.3.3-build45.dmg" length="67377123" type="application/octet-stream" sparkle:edSignature="wF5aVNzydTAxLSWmlfwMAkCIZwM0PaYpH6AK78fXTl5M9ezXLrjzqAaHwxagQSIeq9qtH5acxABN8Rx4zILhAw=="></enclosure>
+    </item>
+    <item>
       <title>Setbeam 0.3.2 build 44</title>
       <pubDate>Wed, 25 Nov 2026 03:03:05 GMT</pubDate>
       <sparkle:version>44</sparkle:version>
@@ -41,6 +56,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: yYhfKSqDnnO5/f7HWJcMoqYcV0Je0N40hrjyIFNMvEau/KQQ4NAszM92epzZJZunNoqjXSyDjhSCJPBCdz+LBw==
-length: 6190
+edSignature: AqWCB+Kg+ieB8uXoHRuVnLH/AxG+ZyXOgx5PbCL2PAPN3+0pTnr2IYMbUt8tQIMfcCAiP45d/kwB1CfHdYchCg==
+length: 8493
 -->
