@@ -4,17 +4,18 @@ Setbeam receives a computer display or camera feed on your Mac, then shares it w
 
 ## Install the prerelease
 
-[Download Setbeam 0.3.2 build 44](https://github.com/austinpresley/setbeam/releases/tag/v0.3.2-build44) for an Apple Silicon Mac running macOS 14 or later. Open the disk image and drag **Setbeam** to Applications. FFmpeg, MediaMTX, the native preview helper, fixtures, and dependency notices are bundled. You do not need Homebrew to run it.
+[Download Setbeam 0.3.3 build 45](https://github.com/austinpresley/setbeam/releases/tag/v0.3.3-build45) for an Apple Silicon Mac running macOS 14 or later. Open the disk image and drag **Setbeam** to Applications. FFmpeg, MediaMTX, the native preview helper, fixtures, and dependency notices are bundled. You do not need Homebrew to run it.
 
 The app is signed with Developer ID and notarized by Apple, so macOS opens it normally. Setbeam checks for signed updates once a day. Choose **Setbeam → Check for Updates…** to check now, or turn off automatic checks in **Settings → Updates**. In builds with an **Install updates automatically** setting, it starts on. Setbeam downloads updates in the background and installs them when you quit. If you choose to install while sharing, Setbeam asks before ending the share.
 
-Install build 44 manually if you use build 40 or earlier. After the signature change, macOS may ask again for Screen
+Install build 45 manually if you use build 40 or earlier. After the signature change, macOS may ask again for Screen
 Recording, Camera, Microphone or Location when you use the corresponding
 feature. The Local Network privacy prompt and controls apply on macOS 15
 and later.
 
-Media and update checks ran on the development Mac with macOS 27. See the
-[build 44 release notes](releases/0.3.2-build44.md).
+Media and update checks ran on the development Mac with macOS 27. The notarized
+installer also passed a clean install in a macOS 14.6.1 virtual machine. See the
+[build 45 release notes](releases/0.3.3-build45.md).
 
 ## Build from source
 
@@ -182,7 +183,7 @@ See [project status](status.md) for remaining work, [the execution plan](plan.md
 
 ## README screenshots
 
-The README's [dark](../Assets/screenshots/main-dark.png) and [light](../Assets/screenshots/main-light.png) main windows, [browser viewer](../Assets/screenshots/viewer.jpg), and [Sharing Options](../Assets/screenshots/sharing-options.png) show build 40. They use explicitly labeled fictional sample media from the local QA launch mode, not a physical source. The main windows and options are unmodified native PNG captures. The browser image is a page capture exported as JPEG. No controls or media were composited. Capture and release evidence is recorded in [build 40 verification](verification-release-build40.md). The portrait's generation notes remain in [Fixtures/sample-image-notes.txt](../Fixtures/sample-image-notes.txt).
+The [README artwork](../Assets/readme/) uses build 44 captures with labeled sample media. See the [landing page record](status.md#readme-landing-page-2026-12-03) for capture details.
 
 ## Minimal floating preview
 

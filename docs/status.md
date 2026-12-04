@@ -96,6 +96,54 @@ menu bar handoff), the green-button Move menu, Custom and portrait, viewer
 chips with a real device, and any physical iPad, phone or TV. Encoding at
 2752 × 2064 was not measured.
 
+## Setbeam 0.3.3 build 45, 2026-12-03
+
+The [public prerelease](https://github.com/austinpresley/setbeam/releases/tag/v0.3.3-build45)
+ships Simpler v3 and the media efficiency work since build 44. The notarized
+DMG was built from `d218a25`. The anonymous downloads match the staged DMG and
+checksum. The signed [Sparkle feed](https://austinpresley.github.io/setbeam/appcast.xml)
+serves build 45 as its newest update. The DMG is 67,377,123 bytes with SHA-256
+`9a8cfb28a5ed0b6de97ab3f53f03003504443a26a91781d8ee79129e719e8627`.
+
+Local `scripts/check.sh` passed using the candidate's helpers and fixtures.
+It ran 424 XCTest cases with nine opt-in skips, 39 Python tests, 90 Node tests,
+the native preview bridge check, and all ten media probes. The Android
+receiver passed 114 local unit tests. WebKit played the sample, captured a
+chat attachment, and passed seven layouts. The exact DMG and installed app
+passed quarantine and Gatekeeper checks in a macOS 14.6.1 VM.
+
+Quiet and interactive Sparkle updates replaced disposable build 44 copies.
+The scheduled update waited in the menu while a sample was live. Installing
+asked before ending the share, then relaunched build 45. The normal update
+quit and a separate Force Quit test each cleaned up the observed media
+processes. The first shortcut rehearsal sent Resume before Hold was confirmed.
+The rerun waited for confirmation and verified Hold and Resume from Finder
+while the private monitor kept playing.
+
+GitHub Actions stayed disabled. Physical phone, capture input, and transmitter
+checks remain open. The
+[private DMG delivery](https://drive.google.com/drive/folders/1igXGvNEDkT3i3XLlJ042s8lcoMU8SPx0)
+is verified, delivery `20261204T000152Z--239d147989a9`.
+
+## README landing page, 2026-12-03
+
+The README is now a short, picture-first landing page, following the app's
+design standard. It has the icon, tagline, download button, a hero, three
+feature cards (Any source, Watch in any browser, Hold in one click), a
+three-step strip, and links. The art is in `Assets/readme/`. Its HTML master
+and render script are local in `design/readme/` (ignored by Git). Run
+`design/readme/render.sh <out>` to render it at 2x with headless Chrome.
+
+All pictures come from build 44 UI captures with labeled sample media: the
+Simpler v2 QA run (`build/simpler-v2/deliver/`) for the Mac window and LIVE
+menu, and the viewer redesign captures for the browser and phone. The
+unreleased Simpler v3 UI is not shown. The icon is the `make-icon.swift`
+masked tile with transparent corners, replacing the white margin of
+`Assets/Setbeam.png` on GitHub. The source chips are drawn glyphs, not app
+captures. The README was rendered through GitHub's markdown API and checked in
+the light and dark GitHub styles. No app code changed, and no automated checks
+apply to this docs-only change.
+
 ## Simpler v3 implementation, 2026-12-03
 
 Austin approved all six Simpler v3 changes ("implement everything"). The open
