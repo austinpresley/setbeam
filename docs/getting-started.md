@@ -183,7 +183,7 @@ See [project status](status.md) for remaining work, [the execution plan](plan.md
 
 ## README screenshots
 
-The [README artwork](../Assets/readme/) uses build 44 captures with labeled sample media. See the [landing page record](status.md#readme-landing-page-2026-12-03) for capture details.
+The [README artwork](../Assets/readme/) uses native captures with labeled sample media. The original cards use build 44. The menu bar and New screen cards show the source build. See the [landing page record](status.md#readme-landing-page-2026-12-03) for capture details.
 
 ## Minimal floating preview
 

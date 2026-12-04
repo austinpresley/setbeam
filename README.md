@@ -16,6 +16,12 @@
 
 <p><img src="Assets/readme/steps.png" width="100%" alt="1. Install. 2. Pick a source. 3. Go Live."></p>
 
+<p align="center"><sub>New in the source build. The download above is build 45.</sub></p>
+
+<p><img src="Assets/readme/menu-bar.png" width="100%" alt="Right in the menu bar. Click the Setbeam icon to see the local picture, admit viewers, and hold or resume sharing."></p>
+
+<p><img src="Assets/readme/new-screen.png" width="100%" alt="Create a screen. Choose New screen in the source picker, then pick a device preset or enter a custom size."></p>
+
 <p align="center">
   <a href="docs/getting-started.md">Setup guide</a> &nbsp;·&nbsp;
   <a href="docs/releases/0.3.3-build45.md">What's new</a> &nbsp;·&nbsp;
