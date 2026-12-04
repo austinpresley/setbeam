@@ -1,5 +1,24 @@
 # Setbeam status
 
+## Menu bar and New screen integration, 2026-12-03
+
+The source checkout combines the menu bar panel, New screen, and automatic
+update installation with the build 45 release history. The README uses the
+existing card design and native QA captures to show the menu bar panel and
+the New screen device presets. Its download points to build 45, and the two
+new cards are labeled as source-build features.
+
+On this Mac, `scripts/check.sh` passed 432 XCTest cases with nine opt-in
+skips, 39 Python checks, the viewer recovery and pointer checks, the native
+preview bridge, and all ten media probes. The local app build passed its
+signature, bundled dependency, and linkage audits. In a separate QA copy
+with sample media, light and dark checks covered the preset and Custom
+screen controls, a waiting viewer, and Hold, Resume, and Stop from the
+menu bar. Local monitoring continued after Stop. No display was created
+during this combined QA run. The earlier iPad 11″ creation evidence and the
+remaining hardware checks are recorded below. Logs and captures are in
+`build/github-integration/`.
+
 ## Menu bar panel, 2026-12-03
 
 Austin asked for the menu bar to match the rest of the redesign: simple,
