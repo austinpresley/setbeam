@@ -6,8 +6,7 @@
 	<key>SUPublicEDKey</key><string>aGX5JnIgAqYMy0nM9WkhpSfYn8SgKWpfdvT4MbX5ofU=</string>
 	<key>SUEnableAutomaticChecks</key><true/>
 	<key>SUScheduledCheckInterval</key><integer>86400</integer>
-	<key>SUAutomaticallyUpdate</key><false/>
-	<key>SUAllowsAutomaticUpdates</key><false/>
+	<key>SUAutomaticallyUpdate</key><true/>
 	<key>SUEnableSystemProfiling</key><false/>
 	<key>SUVerifyUpdateBeforeExtraction</key><true/>
 	<key>SURequireSignedFeed</key><true/>

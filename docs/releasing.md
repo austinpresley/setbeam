@@ -137,8 +137,14 @@ matches bytes in the helper, and its source map and the tagged hls.js
 
 ## Update behavior
 
-The app checks daily by default. Settings → Updates turns that off. Installing
-an update quits and reopens Setbeam through the normal Quit path, which stops
-its owned processes. A scheduled update found during a share appears as a menu
-item. Launches with command-line arguments or `SETBEAM_DISABLE_UPDATES=1`
-skip the feed.
+Daily checks and automatic installation are on by default. Settings → Updates
+controls both preferences. Sparkle downloads signed updates in the background
+and installs them when Setbeam quits. When an update needs attention during a
+share, it waits in the menus. Choosing Install and Relaunch uses the normal Quit
+path and asks before ending a share. Launches with command-line arguments or
+`SETBEAM_DISABLE_UPDATES=1` skip the feed.
+
+Run `scripts/check-update-install.py APP` locally to verify that a disposable
+copy downloads and installs a signed loopback update using the app's bundled
+defaults. To test from a release that disallowed automatic installation, pass
+`--from-app OLD_APP --force-automatic`.

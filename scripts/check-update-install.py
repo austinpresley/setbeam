@@ -33,13 +33,13 @@ BUNDLE = "app.setbeam.mac.updateqa"
 QUIT = f'if application id "{BUNDLE}" is running then tell application id "{BUNDLE}" to quit'
 
 
-def variant(source, destination, build, feed, identity):
+def variant(source, destination, build, feed, identity, force_automatic=False):
     shutil.copytree(source, destination, symlinks=True)
     plist = destination / "Contents/Info.plist"
     info = plistlib.loads(plist.read_bytes())
-    info.update({"CFBundleIdentifier": BUNDLE, "CFBundleVersion": str(build), "SUFeedURL": feed,
-                 # QA only: install without the update window, so no UI step is needed.
-                 "SUAllowsAutomaticUpdates": True, "SUAutomaticallyUpdate": True})
+    info.update({"CFBundleIdentifier": BUNDLE, "CFBundleVersion": str(build), "SUFeedURL": feed})
+    if force_automatic:
+        info.update(SUEnableAutomaticChecks=True, SUAllowsAutomaticUpdates=True, SUAutomaticallyUpdate=True)
     plist.write_bytes(plistlib.dumps(info))
     subprocess.run(["codesign", "--force", "--sign", identity, "--options", "runtime", "--timestamp",
                     "--entitlements", ROOT / "scripts/signing/app.entitlements", "--identifier", BUNDLE,
@@ -77,6 +77,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path, help="Developer ID app built with SETBEAM_UPDATES=1")
     parser.add_argument("--from-app", type=Path, help="Older Developer ID app to update from")
+    parser.add_argument("--force-automatic", action="store_true",
+                        help="Enable automatic updates in the older QA copy when testing from a release that disabled them")
     args = parser.parse_args()
     source = args.app.resolve()
     previous = args.from_app.resolve() if args.from_app else source
@@ -108,7 +110,7 @@ def main():
     reset_preferences()
     process = None
     try:
-        variant(previous, install / "Setbeam.app", old_build, feed, identity)
+        variant(previous, install / "Setbeam.app", old_build, feed, identity, args.force_automatic)
         variant(source, work / "Setbeam.app", new_build, feed, identity)
         expected = release.tree_hashes(work / "Setbeam.app")
         with tempfile.TemporaryDirectory(dir=work) as folder:
@@ -126,10 +128,10 @@ def main():
                            f"http://127.0.0.1:{server.server_port}/{dmg.name}", signature, dmg.stat().st_size,
                            "<p>Local update QA.</p>")
 
-        # A previous launch and an overdue check make Sparkle check right away, as on a real second launch.
+        # A previous launch and an overdue check exercise the app's bundled update defaults.
         # The first-launch Permissions sheet is already dismissed then; while it is open, Quit is refused.
-        for key, kind, value in [("permissionsIntroduced", "-bool", "YES"), ("SUHasLaunchedBefore", "-bool", "YES"), ("SUEnableAutomaticChecks", "-bool", "YES"),
-                                 ("SUAutomaticallyUpdate", "-bool", "YES"), ("SULastCheckTime", "-date", "2026-01-01 00:00:00 +0000")]:
+        for key, kind, value in [("permissionsIntroduced", "-bool", "YES"), ("SUHasLaunchedBefore", "-bool", "YES"),
+                                 ("SULastCheckTime", "-date", "2026-01-01 00:00:00 +0000")]:
             subprocess.run(["defaults", "write", BUNDLE, key, kind, value], check=True)
         installed = install / "Setbeam.app"
         process = subprocess.Popen([installed / "Contents/MacOS/Setbeam"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -137,6 +139,8 @@ def main():
             raise SystemExit(f"FAIL: Sparkle did not download the update. Requests: {requests}")
         print(f"Sparkle fetched the signed feed and the update ({requests}).")
         time.sleep(15)  # Validation and extraction finish before the installer waits for Quit.
+        if process.poll() is not None or plistlib.loads((installed / "Contents/Info.plist").read_bytes())["CFBundleVersion"] != str(old_build):
+            raise SystemExit("FAIL: Sparkle did not leave the running app in place until Quit.")
         subprocess.run(["osascript", "-e", QUIT], capture_output=True, timeout=30)
         if not wait(lambda: process.poll() is not None, 60):
             process.send_signal(signal.SIGTERM)

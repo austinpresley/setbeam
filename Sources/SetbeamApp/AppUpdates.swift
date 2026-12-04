@@ -22,7 +22,7 @@ enum UpdateAvailability: Equatable {
 
     var explanation: String {
         switch self {
-        case .enabled: "Setbeam checks GitHub for signed updates. Installing one quits and reopens the app."
+        case .enabled: "Setbeam checks GitHub for signed updates."
         case .noFeed: "This developer build doesn't check for updates. Download a release to get updates."
         case .testLaunch: "Updates are off for this test launch."
         }
@@ -32,6 +32,7 @@ enum UpdateAvailability: Equatable {
 @MainActor final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     @Published private(set) var canCheck = false
     @Published private(set) var automaticallyChecks = false
+    @Published private(set) var automaticallyInstalls = false
     @Published private(set) var lastChecked: Date?
     /// A scheduled update found while sharing, shown in menus until the operator opens it.
     @Published private(set) var waitingVersion: String?
@@ -51,6 +52,7 @@ enum UpdateAvailability: Equatable {
         let updater = controller.updater
         updater.publisher(for: \.canCheckForUpdates).sink { [weak self] in self?.canCheck = $0 }.store(in: &observations)
         updater.publisher(for: \.automaticallyChecksForUpdates).sink { [weak self] in self?.automaticallyChecks = $0 }.store(in: &observations)
+        updater.publisher(for: \.automaticallyDownloadsUpdates).sink { [weak self] in self?.automaticallyInstalls = $0 }.store(in: &observations)
         updater.publisher(for: \.lastUpdateCheckDate).sink { [weak self] in self?.lastChecked = $0 }.store(in: &observations)
     }
 
@@ -69,6 +71,8 @@ enum UpdateAvailability: Equatable {
     }
 
     func setAutomaticChecks(_ enabled: Bool) { controller?.updater.automaticallyChecksForUpdates = enabled }
+
+    func setAutomaticInstallation(_ enabled: Bool) { controller?.updater.automaticallyDownloadsUpdates = enabled }
 
     // MARK: Sparkle delegates
 

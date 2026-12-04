@@ -90,7 +90,17 @@ struct UpdatesView: View {
             Text("Setbeam \(updater.currentVersion)").textSelection(.enabled)
             Text(updater.availability.explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if updater.availability == .enabled {
-                Toggle("Check for updates automatically", isOn: Binding(get: { updater.automaticallyChecks }, set: { updater.setAutomaticChecks($0) }))
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("Check for updates automatically", isOn: Binding(
+                        get: { updater.automaticallyChecks }, set: { updater.setAutomaticChecks($0) }
+                    ))
+                    Toggle("Install updates automatically", isOn: Binding(
+                        get: { updater.automaticallyInstalls }, set: { updater.setAutomaticInstallation($0) }
+                    ))
+                    .disabled(!updater.automaticallyChecks)
+                    Text("Updates download in the background and install when you quit Setbeam.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 12) {
                     Button(updater.waitingVersion.map { "Show Update \($0)" } ?? "Check Now") { updater.checkForUpdates() }
                         .disabled(!updater.canCheck && updater.waitingVersion == nil)
@@ -98,7 +108,7 @@ struct UpdatesView: View {
                         Text("Last checked \(date.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Text("An update found while you're sharing waits until you open it. Installing during a share asks before ending it.")
+                Text("If you install an update while sharing, Setbeam asks before ending the share.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }.padding(24).frame(maxWidth: .infinity, alignment: .leading)

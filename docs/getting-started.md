@@ -6,7 +6,7 @@ Setbeam receives a computer display or camera feed on your Mac, then shares it w
 
 [Download Setbeam 0.3.2 build 44](https://github.com/austinpresley/setbeam/releases/tag/v0.3.2-build44) for an Apple Silicon Mac running macOS 14 or later. Open the disk image and drag **Setbeam** to Applications. FFmpeg, MediaMTX, the native preview helper, fixtures, and dependency notices are bundled. You do not need Homebrew to run it.
 
-The app is signed with Developer ID and notarized by Apple, so macOS opens it normally. Setbeam checks for signed updates once a day. Choose **Setbeam → Check for Updates…** to check now, or turn automatic checks off in **Settings → Updates**. Installing an update quits and reopens the app. An update found while you're sharing waits in the menus.
+The app is signed with Developer ID and notarized by Apple, so macOS opens it normally. Setbeam checks for signed updates once a day. **Settings → Updates** lets you turn off automatic checks or keep checking and install updates yourself. With automatic installation enabled, Setbeam downloads updates in the background and installs them when you quit. Choose **Setbeam → Check for Updates…** to check now. If you choose to install while sharing, Setbeam asks before ending the share.
 
 Install build 44 manually if you use build 40 or earlier. After the signature change, macOS may ask again for Screen
 Recording, Camera, Microphone or Location when you use the corresponding
