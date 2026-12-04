@@ -29,6 +29,25 @@ checks remain open. The
 [private DMG delivery](https://drive.google.com/drive/folders/1igXGvNEDkT3i3XLlJ042s8lcoMU8SPx0)
 is verified, delivery `20261204T000152Z--239d147989a9`.
 
+## README landing page, 2026-12-03
+
+The README is now a short, picture-first landing page, following the app's
+design standard. It has the icon, tagline, download button, a hero, three
+feature cards (Any source, Watch in any browser, Hold in one click), a
+three-step strip, and links. The art is in `Assets/readme/`. Its HTML master
+and render script are local in `design/readme/` (ignored by Git). Run
+`design/readme/render.sh <out>` to render it at 2x with headless Chrome.
+
+All pictures come from build 44 UI captures with labeled sample media: the
+Simpler v2 QA run (`build/simpler-v2/deliver/`) for the Mac window and LIVE
+menu, and the viewer redesign captures for the browser and phone. The
+unreleased Simpler v3 UI is not shown. The icon is the `make-icon.swift`
+masked tile with transparent corners, replacing the white margin of
+`Assets/Setbeam.png` on GitHub. The source chips are drawn glyphs, not app
+captures. The README was rendered through GitHub's markdown API and checked in
+the light and dark GitHub styles. No app code changed, and no automated checks
+apply to this docs-only change.
+
 ## Simpler v3 implementation, 2026-12-03
 
 Austin approved all six Simpler v3 changes ("implement everything"). The open

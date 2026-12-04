@@ -183,7 +183,7 @@ See [project status](status.md) for remaining work, [the execution plan](plan.md
 
 ## README screenshots
 
-The README's [dark](../Assets/screenshots/main-dark.png) and [light](../Assets/screenshots/main-light.png) main windows, [browser viewer](../Assets/screenshots/viewer.jpg), and [Sharing Options](../Assets/screenshots/sharing-options.png) show build 40. They use explicitly labeled fictional sample media from the local QA launch mode, not a physical source. The main windows and options are unmodified native PNG captures. The browser image is a page capture exported as JPEG. No controls or media were composited. Capture and release evidence is recorded in [build 40 verification](verification-release-build40.md). The portrait's generation notes remain in [Fixtures/sample-image-notes.txt](../Fixtures/sample-image-notes.txt).
+The [README artwork](../Assets/readme/) uses build 44 captures with labeled sample media. See the [landing page record](status.md#readme-landing-page-2026-12-03) for capture details.
 
 ## Minimal floating preview
 
