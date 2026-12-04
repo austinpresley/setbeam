@@ -308,7 +308,7 @@ struct SharingInviteView: View {
                 if model.state.sharing && model.viewingInvitation == nil {
                     Button("Choose Viewing Network…") { model.showViewingNetwork() }.buttonStyle(.link)
                 }
-                if model.state.sharing && model.localAddressEnabled { localAddress }
+                if model.state.sharing && (model.localAddressEnabled || model.shortAddressEnabled) { localAddress }
             } else {
                 ViewingNetworkRequiredView(model: model)
                 Button("Edit Viewing Wi-Fi…") { editingWiFi.toggle() }.buttonStyle(.link)
@@ -352,10 +352,12 @@ struct SharingInviteView: View {
 
     private var localAddress: some View {
         let status = model.localAddressStatus
+        let shortStatus = model.shortAddressStatus
         let activeHost = model.localViewerURL?.host
         let displayHost = activeHost ?? LocalAddressName.host(model.localAddressLabel)
-        let ready = activeHost != nil
-        let tint: Color = status.attention ? SetbeamChrome.amberText : ready ? SetbeamChrome.greenText : .secondary
+        let ready = model.shortAddressEnabled ? model.shortAddressHost != nil && !model.applyingViewerApproval : activeHost != nil
+        let warning = status.attention || (shortStatus.attention && model.shortAddressRequirement == nil)
+        let tint: Color = warning ? SetbeamChrome.amberText : ready ? SetbeamChrome.greenText : .secondary
         return VStack(alignment: .leading, spacing: 8) {
             Button { addressExpanded.toggle() } label: {
                 HStack(spacing: 8) {
@@ -363,7 +365,7 @@ struct SharingInviteView: View {
                     Text(displayHost).font(.system(.callout, design: .monospaced))
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
-                    Image(systemName: status.attention ? "exclamationmark.triangle" : ready ? "checkmark" : "ellipsis")
+                    Image(systemName: warning ? "exclamationmark.triangle" : ready ? "checkmark" : "ellipsis")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(tint)
                         .padding(.horizontal, 6).padding(.vertical, 3)
@@ -372,17 +374,16 @@ struct SharingInviteView: View {
                     .background(SetbeamChrome.raised, in: RoundedRectangle(cornerRadius: 8))
                     .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(SetbeamChrome.line, lineWidth: 1) }
                     .contentShape(Rectangle())
-            }.buttonStyle(ChromeButtonStyle()).help(status.text)
+            }.buttonStyle(ChromeButtonStyle()).help(model.shortAddressEnabled && !status.attention ? shortStatus.text : status.text)
                 .accessibilityLabel("Local address, \(displayHost)")
                 .accessibilityValue(addressExpanded ? "Expanded" : "Collapsed")
-            if addressExpanded || status.attention || model.shortAddressEnabled && model.shortAddressStatus.attention {
+            if addressExpanded {
                 InvitationAddressView(model: model)
-                if model.localViewerURL != nil {
-                    Button(model.copiedIPLink ? "IP address link copied" : "Copy IP address link") { model.copyIPLink() }
-                        .buttonStyle(.link).font(.caption).help("Use when a viewer cannot open .local names")
-                }
             }
         }.padding(.top, 12)
+            .onChange(of: status.attention || shortStatus.attention, initial: true) { _, needsAttention in
+                if needsAttention { addressExpanded = true }
+            }
     }
 }
 

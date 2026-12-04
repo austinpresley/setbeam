@@ -98,24 +98,60 @@ struct AboutView: View {
 /// The name the viewing link uses now, with the IP address link as an explicit fallback.
 struct InvitationAddressView: View {
     @ObservedObject var model: SessionModel
+
     var body: some View {
         let status = model.localAddressStatus
+        let shortStatus = model.shortAddressStatus
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: status.attention ? "exclamationmark.triangle" : "link").foregroundStyle(status.attention ? .orange : .secondary)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.localViewerURL?.host ?? "IP address \(model.viewerAddress)").font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-                    Text(model.localViewerURL == nil || status.attention ? status.text.unbrokenHyphens
-                         : model.shortAddressHost != nil ? "Type this address to ask to join."
-                         : "Send the whole viewing link. The name alone doesn't open the feed.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if let detail {
+                        Text(detail.unbrokenHyphens).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }.accessibilityElement(children: .combine)
-                if model.shortAddressEnabled, model.shortAddressHost == nil, model.state.sharing, model.shortAddressStatus.attention {
-                    Label(model.shortAddressStatus.text.unbrokenHyphens, systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                if let requirement = model.shortAddressRequirement {
+                    ShortAddressSetupAction(model: model, requirement: requirement)
+                } else if shortStatus.attention {
+                    Label(shortStatus.text.unbrokenHyphens, systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(SetbeamChrome.amberText).fixedSize(horizontal: false, vertical: true)
+                }
+                if model.viewingInvitation != nil {
+                    Button(model.copiedIPLink ? "IP address link copied" : "Copy IP address link") { model.copyIPLink() }
+                        .buttonStyle(.link).font(.caption).help("Copy the viewing link for devices that cannot open .local names")
                 }
             }
+        }
+    }
+
+    private var detail: String? {
+        let status = model.localAddressStatus
+        if status.attention { return status.text }
+        if model.shortAddressRequirement != nil || model.shortAddressStatus.attention { return nil }
+        if model.localViewerURL == nil { return status.text }
+        if !model.shortAddressEnabled { return "Share the full viewing link or QR code." }
+        if model.shortAddressHost != nil && !model.applyingViewerApproval { return "Type this address to ask to join." }
+        return model.shortAddressStatus.text
+    }
+}
+
+struct ShortAddressSetupAction: View {
+    @ObservedObject var model: SessionModel
+    let requirement: SessionModel.ShortAddressRequirement
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(model.shortAddressStatus.text).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(requirement == .viewerApproval ? "Turn On Ask First" : "Turn On Local Address") {
+                switch requirement {
+                case .viewerApproval: model.setViewerApproval(true)
+                case .localAddress: model.setLocalAddress(enabled: true, label: model.localAddressLabel)
+                }
+            }.controlSize(.small).disabled(!model.canChangeViewerApproval)
         }
     }
 }

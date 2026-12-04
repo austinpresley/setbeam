@@ -64,7 +64,7 @@ struct AudienceControlsView: View {
         HStack(spacing: 8) {
             AudienceToggleTile(title: "Ask first", symbol: "hand.raised", tint: SetbeamChrome.amber, onTint: SetbeamChrome.onAmber,
                                hint: approvalDetail, isOn: Binding(get: { model.viewerApproval }, set: { model.setViewerApproval($0) }))
-                .disabled(model.busy || model.applyingViewerApproval)
+                .disabled(!model.canChangeViewerApproval)
             PointersTile(model: model)
         }.fixedSize(horizontal: false, vertical: true)
     }
@@ -304,16 +304,22 @@ struct NetworkSettingsView: View {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).help(model.shortAddressStatus.text)
                 }
                 InfoMark(shortAddressDetail)
-                Toggle("Let viewers ask from the short address", isOn: Binding(get: { model.viewerApproval && model.shortAddressEnabled },
+                Toggle("Let viewers ask from the short address", isOn: Binding(get: { model.shortAddressEnabled },
                         set: { model.setShortAddress(enabled: $0) }))
-                    .labelsHidden().toggleStyle(.switch).tint(SetbeamChrome.green).disabled(!model.viewerApproval)
+                    .labelsHidden().toggleStyle(.switch).tint(SetbeamChrome.green)
+                    .disabled(!model.viewerApproval && !model.shortAddressEnabled)
             }.frame(minHeight: 44).padding(.horizontal, 12)
+            if model.shortAddressRequirement == .viewerApproval {
+                ShortAddressSetupAction(model: model, requirement: .viewerApproval)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 52).padding(.trailing, 12).padding(.bottom, 12)
+            }
         }
     }
 
     private var shortAddressDetail: String {
         let saved = model.shortAddressEnabled ? " Your saved choice is kept." : ""
-        if !model.viewerApproval { return "Typing the short address by itself asks to join. Inactive: requires Ask first." + saved }
+        if !model.viewerApproval { return "Viewers can type the short address to ask to join when Ask first is on." + saved }
         return "Viewers on this network can type \(hostLabel.unbrokenHyphens) while you share. You admit every request."
     }
     private func applyAddress() {

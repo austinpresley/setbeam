@@ -403,8 +403,10 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
             visible: pointersOnSourceDisplay && canShowPointersOnSourceDisplay && state.audience == .live && audienceControl.pending == nil && !stoppingSharing && !shuttingDown, presence: pointerPresence)
     }
 
+    var canChangeViewerApproval: Bool { !busy && !applyingViewerApproval }
+
     func setViewerApproval(_ enabled: Bool) {
-        guard !busy, !applyingViewerApproval, enabled != viewerApproval else { return }
+        guard canChangeViewerApproval, enabled != viewerApproval else { return }
         applyingViewerApproval = true
         viewerApproval = enabled
         if !integration { defaults.set(enabled, forKey: "viewerApproval") }
@@ -1680,12 +1682,28 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
         guard shortAddressOpen, shortAddress == .active, let label = localAddress.activeLabel else { return nil }
         return LocalAddressName.host(label)
     }
+
+    enum ShortAddressRequirement {
+        case localAddress, viewerApproval
+    }
+
+    var shortAddressRequirement: ShortAddressRequirement? {
+        guard shortAddressEnabled else { return nil }
+        if !localAddressEnabled { return .localAddress }
+        if !viewerApproval { return .viewerApproval }
+        return nil
+    }
+
     /// What typing the name does now, in the operator's words. Shown in Settings and invitations.
     var shortAddressStatus: (text: String, attention: Bool) {
         let host = LocalAddressName.host(localAddress.activeLabel ?? localAddressLabel)
         if !shortAddressEnabled { return ("Off. Viewers need the whole link or QR code.", false) }
-        if !localAddressEnabled { return ("Turn on Offer a local address to use this.", true) }
-        if !viewerApproval { return ("Turn on Ask before viewers join. Until then, typing \(host) doesn't open anything.", true) }
+        switch shortAddressRequirement {
+        case .localAddress: return ("The short address needs a local address.", true)
+        case .viewerApproval: return ("The short address needs Ask first. Every new viewer will need your approval.", true)
+        case nil: break
+        }
+        if applyingViewerApproval { return ("Turning on Ask first…", false) }
         if !canInviteOtherDevices || viewerInterface == "lo0" { return ("Choose a viewing network to use \(host).", false) }
         if !state.sharing { return ("Viewers can type \(host) and ask to join while you share.", false) }
         if viewingInvitation == nil { return (viewingCodeStatus, false) }

@@ -1,5 +1,30 @@
 # Setbeam status
 
+## Short address recovery, 2026-12-03
+
+A saved short address can be paused when Ask first is off. People and
+Settings → Network offer **Turn On Ask First** inline and explain that
+every new viewer will need approval. People also offers **Turn On Local
+Address** if that setting is off, and **Copy IP address link** whenever the
+viewing link is ready. The choice to require approval stays with the
+operator.
+
+The old build reproduced the warning without an approval button. In a
+separate developer build on this Mac, the inline button worked in People
+and Network settings in light and dark mode. The sample share stayed live,
+and a request from the restored short address appeared as pending. Turning
+on the local address from People also restored the short address. With a
+test process holding port 80, People offered the IP address link and the
+short address recovered on Setbeam's automatic retry after the port cleared.
+The developer package passed the signature, bundled dependency, and linkage
+audits, and the extracted ZIP passed signature verification. Native checks
+used the sample feed on one Mac.
+
+Local `scripts/check.sh` passed 432 XCTest cases with nine opt-in skips,
+the Python and Node checks, the preview bridge, and all ten media probes,
+including viewer access, local address, and the short address on port 80.
+Logs and window captures are in `build/short-address-recovery/`.
+
 ## Setbeam 0.3.4 build 46, 2026-12-03
 
 The [public prerelease](https://github.com/austinpresley/setbeam/releases/tag/v0.3.4-build46)
