@@ -7,6 +7,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Signed Setbeam updates for Apple Silicon Macs.</description>
     <language>en</language>
     <item>
+      <title>Setbeam 0.3.4 build 46</title>
+      <pubDate>Fri, 04 Dec 2026 02:29:55 GMT</pubDate>
+      <sparkle:version>46</sparkle:version>
+      <sparkle:shortVersionString>0.3.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://github.com/austinpresley/setbeam/releases/tag/v0.3.4-build46</sparkle:fullReleaseNotesLink>
+      <description>&lt;p&gt;Apple Silicon, macOS 14 or later.&lt;/p&gt;
+&lt;ul&gt;&lt;li&gt;Click the Setbeam icon in the menu bar for a live preview and quick controls. Go Live, hold or resume sharing, admit waiting viewers, or open chat and join codes from the panel.&lt;/li&gt;&lt;li&gt;Choose **New screen** in the source picker to add a Mac display for sharing. Pick a device preset, match an admitted viewer's screen shape, or enter a custom size. Setbeam selects the new screen as the source.&lt;/li&gt;&lt;li&gt;Setbeam can download signed updates in the background and install them when you quit. Change this in **Settings → Updates**.&lt;/li&gt;&lt;/ul&gt;
+&lt;h3&gt;Install&lt;/h3&gt;
+&lt;p&gt;If you're on build 41 or later, choose **Setbeam → Check for Updates…**. You can also open the disk image and drag Setbeam to Applications. Builds 40 and earlier need a manual install.&lt;/p&gt;
+&lt;p&gt;See the &lt;a href="https://github.com/austinpresley/setbeam/blob/v0.3.4-build46/docs/getting-started.md"&gt;setup guide&lt;/a&gt; and &lt;a href="https://github.com/austinpresley/setbeam/blob/v0.3.4-build46/docs/hardware-tests.md"&gt;physical test record&lt;/a&gt;.&lt;/p&gt;</description>
+      <enclosure url="https://github.com/austinpresley/setbeam/releases/download/v0.3.4-build46/Setbeam-0.3.4-build46.dmg" length="67553304" type="application/octet-stream" sparkle:edSignature="AjpTqdhk/FiqsHRCh8NAG6YVgltimmG9Yc7+oQxoCWDBheDGAbQIQUUznX1g+kQT7h7Ia5GvDWn6WlKS7alcCA=="></enclosure>
+    </item>
+    <item>
       <title>Setbeam 0.3.3 build 45</title>
       <pubDate>Thu, 03 Dec 2026 23:58:50 GMT</pubDate>
       <sparkle:version>45</sparkle:version>
@@ -56,6 +71,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: AqWCB+Kg+ieB8uXoHRuVnLH/AxG+ZyXOgx5PbCL2PAPN3+0pTnr2IYMbUt8tQIMfcCAiP45d/kwB1CfHdYchCg==
-length: 8493
+edSignature: DK4o36yJJdgo9kcICLftWTGc795QWlye2lSEdGFZpUlpsaJKnbYPNe1QzRLxtVai1+CLIEeJcpGxKUWNBz9uDA==
+length: 10512
 -->
