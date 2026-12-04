@@ -59,7 +59,7 @@ The local address typed by itself, such as `setbeam.local`, with no port or code
 _Avoid_: Short link, vanity URL, or anything that suggests the name alone plays the feed.
 
 **Join request card**:
-The corner card Setbeam shows when a viewer asks to join, with Admit and Decline for each request. It floats above other apps without taking focus and hides itself; requests stay in the sharing bar, the Sharing panel, the floating preview's controls, the menu bar, and the Dock badge until answered.
+The corner card Setbeam shows when a viewer asks to join, with Admit and Decline for each request. It floats above other apps without taking focus and hides itself; requests stay in the sharing bar, the Sharing panel, the floating preview's controls, the menu bar panel, and the Dock badge until answered.
 _Avoid_: Notification, for this card; macOS notifications are not used.
 
 **Sharing panel**:
@@ -78,6 +78,10 @@ _Avoid_: Test My Setup, setup test.
 
 **Source Details**:
 Settings for the selected input, including capture frame rate, explicit capture sound, saved setup, and transmitter rejoin. They open from the sliders button in the source popover and apply as they change. Viewer output settings belong to the LIVE menu.
+
+**Menu bar panel**:
+The panel under Setbeam's menu bar icon. The icon is the sharing tally; the panel shows the local picture, Go Live or Hold/Resume and Stop, waiting requests and people, found sources as icons, and quick icons for local sound, the floating preview, chat and invitations. It uses the same actions as the main window.
+_Avoid_: Menu bar menu, status menu.
 
 **Hold shortcut**:
 System-wide keys, ⌃⌥H by default, that hold or resume viewers from any app while sharing. A brief symbol confirms the observed result and is never part of the shared picture. Choose other keys or Off in Settings → Keyboard.

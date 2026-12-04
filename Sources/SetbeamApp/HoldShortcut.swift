@@ -209,35 +209,3 @@ private struct HoldHUDView: View {
         }
     }
 }
-
-/// The menu bar icon doubles as the sharing tally: amber pause while held, a red dot while live.
-enum MenuBarTally {
-    static func image(sharing: Bool, held: Bool, requests: Bool) -> NSImage {
-        if requests { return symbol("person.badge.clock") }
-        guard sharing else { return symbol("rectangle.on.rectangle") }
-        let size = NSSize(width: 26, height: 16)
-        let image = NSImage(size: size, flipped: false) { rect in
-            let fill = held ? NSColor(srgbRed: 1, green: 0.62, blue: 0.04, alpha: 1) : NSColor(srgbRed: 0.88, green: 0.2, blue: 0.16, alpha: 1)
-            fill.setFill()
-            NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
-            if held {
-                NSColor(white: 0.12, alpha: 1).setFill()
-                NSBezierPath(roundedRect: NSRect(x: 9, y: 4, width: 3, height: 8), xRadius: 1, yRadius: 1).fill()
-                NSBezierPath(roundedRect: NSRect(x: 14, y: 4, width: 3, height: 8), xRadius: 1, yRadius: 1).fill()
-            } else {
-                NSColor.white.setFill()
-                NSBezierPath(ovalIn: NSRect(x: 9, y: 4, width: 8, height: 8)).fill()
-            }
-            return true
-        }
-        image.isTemplate = false
-        image.accessibilityDescription = held ? "Setbeam, on Hold" : "Setbeam, live"
-        return image
-    }
-
-    private static func symbol(_ name: String) -> NSImage {
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: "Setbeam") ?? NSImage()
-        image.isTemplate = true
-        return image
-    }
-}

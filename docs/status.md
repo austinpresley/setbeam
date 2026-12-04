@@ -1,5 +1,46 @@
 # Setbeam status
 
+## Menu bar panel, 2026-12-03
+
+Austin asked for the menu bar to match the rest of the redesign: simple,
+icon-driven and useful. The text menu is replaced by a window-style panel
+(`MenuBarPanel.swift`); see the design standard's "Menu bar panel" section.
+
+- Icon: an outlined monitor with the Go Live ring while private (template);
+  red live, amber Hold, grey while changing, orange while outgoing media is
+  unconfirmed. Waiting viewers add an amber count instead of replacing the
+  tally, which previously hid Hold whenever someone was waiting.
+- Panel: the local picture (another layer on the same pictures, fed only while
+  open), Go Live or Hold/Resume with the global keycaps and Stop, request rows
+  with Admit and Decline, people as avatars with joined/playing counts, found
+  sources as icons (current ringed, ⋯ for the full chooser), and icons for
+  local sound, floating preview, Save frame, Chat (unread badge), join codes
+  and Copy link. Open Setbeam, Settings, Quit and an available update are
+  header icons.
+- The SwiftUI menu bar window grows but does not shrink by itself; after Stop
+  it kept the taller Sharing layout with blank bands. The panel now resizes to
+  its content with the top edge fixed.
+
+Automated: `scripts/check.sh` passed (Python, Swift and media checks, including
+the frame-rate, keyframe and Pyro H probes; `build/menu-bar/check.log`). New
+`MenuBarTallyTests` cover the tally states and the request count.
+
+Native QA with sample media in an isolated QA copy
+(`build/menu-bar/check-menu-bar.py`), light and dark: empty, live, live with a
+viewer and an unread message, Hold pressed in the panel (confirmed in the
+experience state), a pending request with Ask first on, Resume and Stop
+pressed in the panel, and private monitoring continuing after Stop. The panel
+opens with a real click on the icon (AXPress does not open a window-style
+extra). Captures are in `build/menu-bar/dark-9203b5a8/` and
+`build/menu-bar/light-23e2e3ae/`. Integration mode serves loopback only, so
+Copy link stayed disabled. Not exercised: Esc and keyboard-only navigation in
+the panel, a menu bar crowded under the notch, and a real network share. No
+physical hardware was involved.
+
+This branch starts from `ffc378b` and does not include the uncommitted New
+screen work in the main checkout; the source icons will pick up added screens
+once both land.
+
 ## Simpler v3 implementation, 2026-12-03
 
 Austin approved all six Simpler v3 changes ("implement everything"). The open
