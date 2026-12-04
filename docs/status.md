@@ -1,5 +1,34 @@
 # Setbeam status
 
+## Setbeam 0.3.4 build 46, 2026-12-03
+
+The [public prerelease](https://github.com/austinpresley/setbeam/releases/tag/v0.3.4-build46)
+ships the menu bar panel, New screen, and automatic update installation. The
+README puts New screen with source setup and the menu bar with sharing. The
+notarized DMG was built from `2c56c00` and is 67,553,304 bytes with SHA-256
+`f9ead6868afa538baa15a754ee69523db1018f287decc869d518332ddc8f7536`.
+The anonymous download and checksum match the staged assets. The
+[signed update feed](https://austinpresley.github.io/setbeam/appcast.xml) serves
+build 46 first. **Check for Updates…** in a disposable build 45 copy showed the
+0.3.4 offer from that public feed.
+
+The exact DMG passed a quarantined clean install and Gatekeeper checks in a
+macOS 14.6.1 VM. Signed loopback upgrades installed build 46 from build 45 in
+both automatic and interactive modes. The interactive check kept the sample
+share live until the operator approved Quit, then relaunched into build 46 with
+New screen available and all ten observed child processes gone. Force Quit
+also emptied the observed helper groups. The interactive harness passed after
+launching the disposable app with Launch Services from `/tmp`.
+
+Local `scripts/check.sh` used the exact package helpers and fixtures. Swift
+ran 432 XCTest cases with nine opt-in skips, and the Python, Node, preview
+bridge, Pyro H, media integration, and source-recovery checks passed. The viewer
+access probe initially reported `The video service could not start.` MediaMTX
+logged `listen tcp :60267: bind: address already in use`. Viewer access and the
+remaining media probes passed when run individually. See
+`build/release-qa-build46/` for logs. The previous light and dark UI checks and
+physical New screen evidence are recorded below.
+
 ## Menu bar and New screen integration, 2026-12-03
 
 The source checkout combines the menu bar panel, New screen, and automatic
@@ -75,7 +104,7 @@ The signed loopback update installed on Quit using the bundled defaults, and all
 209 installed files matched the signed disk image. A second run downloaded
 during a loopback sample share. Canceling Quit kept the share live, and
 confirming Quit installed the update. Results are in `build/automatic-updates/`.
-The automatic-install change is pending public release.
+Build 46 is the first public release with automatic installation.
 
 Local `scripts/check.sh` passed 424 XCTest cases with nine opt-in skips,
 39 Python checks, 90 Node checks, the preview bridge, and the Pyro H and
