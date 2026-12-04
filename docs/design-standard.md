@@ -181,3 +181,29 @@ The Mac chat composer is one row, like the phone. The encryption and lifetime
 notice is shown in full while the chat is empty, then as the open-lock icon with
 the same tooltip and accessibility hint. This supersedes the earlier rule that
 kept the notice visible as a line below the composer.
+
+## Menu bar panel, 2026-12-03
+
+Austin asked for the menu bar to meet the same standard as the rest of the
+app: icon-driven, picture first, and useful without opening Setbeam. The text
+menu is replaced by a 320-point panel (`MenuBarPanel`).
+
+- The icon is the tally. An outlined monitor holding the Go Live ring while
+  private (template, so it follows the menu bar), a red capsule with a white
+  dot while live, an amber capsule with pause while held, grey while a change
+  is pending and orange while outgoing media is unconfirmed. Waiting viewers
+  add an amber count beside the tally instead of replacing it.
+- The panel leads with the local picture, drawn from the same feed as the
+  main window and only while the panel is open. Hold looks as it does in the
+  main window: desaturated, veiled, with the play control; hover reveals pause
+  while live. Sample media keeps its SAMPLE label.
+- One big action follows the state: Go Live, or Hold/Resume with the global
+  shortcut's keycaps beside Stop. Pending requests sit below it with Admit and
+  Decline; people collapse to avatars with joined and playing counts.
+- Found sources are icons with the current one ringed in green; ⋯ opens the
+  full chooser. Quick icons cover local sound, floating preview, Save frame,
+  Chat (unread badge), join codes and Copy link. Open Setbeam, Settings and
+  Quit are icons in the header; an available update adds a blue icon there.
+- Every icon has a tooltip and an accessibility label. Actions that bring
+  Setbeam forward close the panel first; Hold, Resume, Go Live and Stop leave
+  it open so the result shows in place.

@@ -23,11 +23,10 @@ import AppKit
             .windowResizability(.contentMinSize)
         Settings { AppSettingsView(model: model, updater: updater) }
         MenuBarExtra {
-            SetbeamMenu(model: model, updater: updater)
+            MenuBarPanel(model: model, updater: updater, player: model.localPlayer)
         } label: {
-            Image(nsImage: MenuBarTally.image(sharing: model.state.sharing, held: model.audiencePresentation.confirmedHold,
-                                              requests: !model.joinRequests.requests.isEmpty))
-        }
+            Image(nsImage: MenuBarTally.image(MenuBarTally.state(model.audiencePresentation), requests: model.pendingViewers.count))
+        }.menuBarExtraStyle(.window)
     }
     private var monitorScene: some Scene {
         let action = openWindow
@@ -103,56 +102,6 @@ private struct SetbeamCommands: Commands {
     private func main() { model.reopenMonitor() }
     private func show(_ sheet: AppSheet) { main(); model.present(sheet) }
     private func sharing(_ section: SharingSection) { main(); model.showSharing(section) }
-}
-
-private struct SetbeamMenu: View {
-    @ObservedObject var model: SessionModel
-    @ObservedObject var updater: AppUpdater
-    @Environment(\.openWindow) private var openWindow
-    var body: some View {
-        // Hold or Resume leads while sharing, with the keys that work from any app.
-        if model.state.sharing {
-            Button(model.audiencePresentation.primaryTitle) { model.performAudienceAction() }
-                .disabled(!model.audiencePresentation.primaryEnabled)
-                .keyboardShortcut(model.holdShortcut.menuShortcut)
-            Button("Stop Sharing") { model.stopSharing() }.disabled(!model.canStopSharing)
-            Text("\(model.openedViewers) joined · \(model.verifiedViewers) playing")
-            Divider()
-        }
-        Button("Open Setbeam") { model.reopenMonitor() }
-        Text(model.title); Text(model.statusLabel)
-        Divider()
-        // Requests stay here until answered, whether or not their card is showing.
-        if !model.joinRequests.requests.isEmpty {
-            Menu("Join Requests (\(model.joinRequests.requests.count))") {
-                ForEach(model.joinRequests.requests) { request in
-                    Menu("\(request.name) · session \(request.number)") {
-                        Button("Admit") { model.joinRequests.answer(request, admit: true) }
-                        Button("Decline") { model.joinRequests.answer(request, admit: false) }
-                    }
-                }
-            }
-            Divider()
-        }
-        if !model.state.sharing && !model.canStopSharing { Button("Go Live") { model.startSharing() }.disabled(!model.canShare) }
-        if !model.state.sharing && (model.canStopSharing || model.stoppingSharing) {
-            Button("Stop Sharing") { model.stopSharing() }.disabled(!model.canStopSharing)
-        }
-        Button(model.pipVisible ? "Hide Floating Preview" : "Show Floating Preview") { model.togglePiP() }.disabled(model.preview == nil)
-        Menu("Sharing") {
-            Button("Invite and People") { show(.viewers) }
-            Button(model.chatUnreadCount > 0 ? "Show Chat (\(model.chatUnreadCount) Unread)" : "Show Chat") { show(.chat) }
-            Button("Copy Viewing Link") { model.copyLink() }.disabled(model.viewingInvitation == nil)
-            Button("Show Join Codes") { model.showJoinCodeWindow() }.disabled(!model.state.sharing && model.wifiSSID.isEmpty)
-        }
-        if let version = updater.waitingVersion {
-            Divider(); Button("Update Available: \(version)…") { updater.checkForUpdates() }
-        }
-        Divider(); Button("Quit Setbeam") { NSApp.terminate(nil) }
-    }
-    private func show(_ section: SharingSection) {
-        model.reopenMonitor(); model.showSharing(section)
-    }
 }
 
 @MainActor final class ApplicationDelegate: NSObject, NSApplicationDelegate {

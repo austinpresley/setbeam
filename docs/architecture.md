@@ -161,7 +161,9 @@ AppKit layers subscribe directly to pictures. SwiftUI
 observes changes in picture availability and size. Publication and each
 visible layer's accepted enqueue count are measured separately. A blocked
 layer reoffers the latest picture and can flush twice per stall. Hidden,
-minimized and detached layers release their queued surfaces. The floating
+minimized and detached layers release their queued surfaces. The menu bar
+panel's picture is one more such layer on the same pictures; it takes frames
+only while the panel is open and adds no decoder or source connection. The floating
 window refits to the destination screen after
 a cross-display drag.
 
@@ -479,7 +481,7 @@ The service registers with `DNSServiceRegister` on the viewing interface's index
 
 Requests under approval are announced by JoinRequestCenter, from any route. JoinRequestTracker announces each request once per viewing link by session number: heartbeats, list refreshes, a reloaded waiting tab, or a row that briefly drops out never announce it again, and a new link starts over. The card is a borderless, non-activating `NSPanel` at status-bar level in the top-trailing corner of the screen being watched: the main window's while Setbeam is in front, otherwise the floating preview's. It joins all Spaces and full-screen apps, cannot become key, and its buttons accept the first click, so other apps keep focus and keystrokes. It lists up to three requests with Admit and Decline, then a Review link to Sharing > Viewers. Truncated titles, names, routes, and devices have tooltips with the full value, shown while another app is in front. The card draws its own buttons, because system bordered buttons dim while Setbeam is inactive. Admit uses the resolved accent color, deepened under white text or lightened under dark text until the label reaches 7:1. Hover and press move the fill further from the text and add a stroke, so they never lower contrast. It hides after 20 seconds unless the pointer is over it, on dismiss, when nothing waits, and at Stop or Quit. A new request also posts a VoiceOver announcement and, when Setbeam is in the background, one informational Dock bounce. The Dock badge counts waiting requests.
 
-A card's request is identified by its viewing link, session number, and join time. Admit or Decline from the card re-reads the gateway and acts only if that exact request is still pending on the current link, so a request decided elsewhere, lapsed, or from an earlier link does nothing. Waiting requests stay in the sharing bar, Sharing > Viewers, the floating preview's controls, the menu bar menu (with Admit and Decline), and Sharing > Show Join Requests. macOS notifications are not used: they need a permission the operator grants, a denial or Focus silences them with no working path inside the alert, and a prompt shown while nobody is at the Mac records a denial. The card needs no permission.
+A card's request is identified by its viewing link, session number, and join time. Admit or Decline from the card re-reads the gateway and acts only if that exact request is still pending on the current link, so a request decided elsewhere, lapsed, or from an earlier link does nothing. Waiting requests stay in the sharing bar, Sharing > Viewers, the floating preview's controls, the menu bar panel (with Admit and Decline), and Sharing > Show Join Requests. macOS notifications are not used: they need a permission the operator grants, a denial or Focus silences them with no working path inside the alert, and a prompt shown while nobody is at the Mac records a denial. The card needs no permission.
 
 ## Contextual setup and sharing presentation
 
