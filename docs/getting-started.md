@@ -4,18 +4,18 @@ Setbeam receives a computer display or camera feed on your Mac, then shares it w
 
 ## Install the prerelease
 
-[Download Setbeam 0.3.3 build 45](https://github.com/austinpresley/setbeam/releases/tag/v0.3.3-build45) for an Apple Silicon Mac running macOS 14 or later. Open the disk image and drag **Setbeam** to Applications. FFmpeg, MediaMTX, the native preview helper, fixtures, and dependency notices are bundled. You do not need Homebrew to run it.
+[Download Setbeam 0.3.4 build 46](https://github.com/austinpresley/setbeam/releases/tag/v0.3.4-build46) for an Apple Silicon Mac running macOS 14 or later. Open the disk image and drag **Setbeam** to Applications. FFmpeg, MediaMTX, the native preview helper, fixtures, and dependency notices are bundled. You do not need Homebrew to run it.
 
-The app is signed with Developer ID and notarized by Apple, so macOS opens it normally. Setbeam checks for signed updates once a day. Choose **Setbeam → Check for Updates…** to check now, or turn off automatic checks in **Settings → Updates**. In builds with an **Install updates automatically** setting, it starts on. Setbeam downloads updates in the background and installs them when you quit. If you choose to install while sharing, Setbeam asks before ending the share.
+The app is signed with Developer ID and notarized by Apple, so macOS opens it normally. Setbeam checks for signed updates once a day. Choose **Setbeam → Check for Updates…** to check now, or turn off automatic checks in **Settings → Updates**. **Install updates automatically** is on by default in Settings → Updates. Setbeam downloads updates in the background and installs them when you quit. If you choose to install while sharing, Setbeam asks before ending the share.
 
-Install build 45 manually if you use build 40 or earlier. After the signature change, macOS may ask again for Screen
+Install build 46 manually if you use build 40 or earlier. After the signature change, macOS may ask again for Screen
 Recording, Camera, Microphone or Location when you use the corresponding
 feature. The Local Network privacy prompt and controls apply on macOS 15
 and later.
 
 Media and update checks ran on the development Mac with macOS 27. The notarized
 installer also passed a clean install in a macOS 14.6.1 virtual machine. See the
-[build 45 release notes](releases/0.3.3-build45.md).
+[build 46 release notes](releases/0.3.4-build46.md).
 
 ## Build from source
 
@@ -58,6 +58,17 @@ For the ported Hollyland Pyro H connection:
 The Pyro H software path is tested with simulated H.264/AAC media; a physical Pyro H has not been verified in Setbeam. Discovery checks for a reachable RTSP endpoint. Confirm the transmitter model yourself. A proven setup restores its exact saved address privately and retries that address after loss. It does not switch Wi-Fi or substitute another discovered endpoint. Discovery pauses during network-source monitoring to protect transmitters with a single-client limit. See [Pyro H verification](verification-pyro-h-2026-10-29.md) for evidence and the remaining hardware checks.
 
 Connection route, model, and firmware matter. See [hardware tests](hardware-tests.md) for exact evidence and open checks. Other transmitters, camera-content formats, and physical capture hardware remain unverified.
+
+## Create a screen
+
+Choose **New screen** on the empty monitor or in the source switcher. Pick a
+device preset in landscape or portrait, or choose **Custom** to enter a size.
+When an admitted viewer reports their screen size, you can also choose their
+name to match its shape. Setbeam adds the display and selects it as the source.
+Move a window onto it using the green window button's **Move to** menu or by
+dragging it across the display edge. Use the eject button on the source tile
+to remove the screen. While sharing, switching to a new screen puts viewers on
+Hold until you resume.
 
 ## Monitor on your Mac
 
@@ -141,6 +152,14 @@ When using **This Mac's screen** or an application window, the frame-rate row in
 
 Viewer pages and signaling use local HTTP. Use a trusted local network and keep the viewing link private. It grants read-only media access; admitted viewers may use chat and pointers. Setbeam has no internet relay or remote account service.
 
+## Use the menu bar
+
+Click the Setbeam icon in the macOS menu bar to see the local picture, start
+sharing, put viewers on Hold, or stop sharing. Waiting viewers appear with
+**Admit** and **Decline** buttons. The bottom row gives you local sound, the
+floating preview, Save Frame, chat, join codes, and the viewing link. The icon
+shows red while live and amber while viewers are on Hold.
+
 ## Hold, resume, or stop
 
 Click **Go Live** to start sharing. Hover over the picture and click the pause
@@ -183,7 +202,7 @@ See [project status](status.md) for remaining work, [the execution plan](plan.md
 
 ## README screenshots
 
-The [README artwork](../Assets/readme/) uses native captures with labeled sample media. The original cards use build 44. The menu bar and New screen cards show the source build. See the [landing page record](status.md#readme-landing-page-2026-12-03) for capture details.
+The [README artwork](../Assets/readme/) uses native captures with labeled sample media. The original cards use build 44. The menu bar and New screen cards show the features introduced in build 46. See the [landing page record](status.md#readme-landing-page-2026-12-03) for capture details.
 
 ## Minimal floating preview
 
