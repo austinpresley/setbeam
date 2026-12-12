@@ -37,7 +37,6 @@ enum PermissionKind: String, CaseIterable, Identifiable {
     /// Tile name. `title` stays the name macOS uses in Privacy & Security.
     var shortTitle: String {
         switch self {
-        case .screenRecording: return "Screen"
         case .location: return "Wi-Fi Name"
         default: return title
         }
@@ -53,7 +52,7 @@ enum PermissionKind: String, CaseIterable, Identifiable {
     }
     var purpose: String {
         switch self {
-        case .screenRecording: return "Captures the display or window you choose and shows previews in Choose a source. Setbeam's own windows are left out."
+        case .screenRecording: return ScreenRecordingState.purpose
         case .camera: return "Uses the USB camera or capture device you select."
         case .microphone: return "Optional. Only for sound from a capture input you choose in Source Details."
         case .localNetwork: return "Finds transmitters on this Mac's Wi-Fi and lets viewers on this network open your link."
@@ -172,8 +171,13 @@ struct PermissionsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }.formStyle(.grouped).frame(height: 210) }
+            if inSettings || uses.needs.contains(.screenRecording) {
+                ScreenRecordingStatusRow(access: model.screenAccess)
+                    .padding(14).background(.background, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.1), lineWidth: 1) }
+            }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 14) {
-                ForEach(PermissionKind.allCases.filter(\.isAvailable)) { kind in tile(kind) }
+                ForEach(PermissionKind.allCases.filter { $0.isAvailable && $0 != .screenRecording }) { kind in tile(kind) }
             }
             Label("Asked only when a source needs it", systemImage: "lock").font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
@@ -188,7 +192,7 @@ struct PermissionsView: View {
         }.padding(24).frame(width: inSettings ? nil : 640)
             .task { if !inSettings { headingFocused = true } }
             .onChange(of: uses) { _, value in if inSettings { model.permissionUses = value } }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in guide.refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in guide.refresh(); model.screenAccess.refresh() }
     }
 
     private func tile(_ kind: PermissionKind) -> some View {
@@ -324,7 +328,7 @@ struct DeniedSourceRequest: Equatable {
 
     var instructions: String {
         if permission == .screenRecording {
-            return "Allow Setbeam in Screen & System Audio Recording to use \(candidate.name), then retry. macOS may ask you to quit and reopen Setbeam."
+            return "\(ScreenRecordingState.name) is off. \(ScreenRecordingState.purpose) Open System Settings to use \(candidate.name), then retry."
         }
         return "Allow Setbeam in Privacy & Security > \(permission.title) to use \(candidate.name), then retry."
     }

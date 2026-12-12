@@ -1,5 +1,205 @@
 # Setbeam status
 
+## macOS redesign implementation, 2026-12-05
+
+The checkout implements all 15 [redesign proposals](redesign-proposals.html).
+Sources now use an address-first editor, in-picture recovery, the Accsoon SEE
+route inside its guide, and a shared Screen Recording status. People keeps
+invitation tools when requests arrive. The Wi-Fi editor, Join Codes, and
+floating viewer list use the new controls. The monitor speaker toggles directly,
+the session name and chat identity edit in place, and menu bar frame saves show
+their result at the point of action. Network, Diagnostics, and About use the
+new layouts.
+
+The developer app passed the bundled dependency and linkage audit, and the
+ZIP passed strict signature verification after extraction. The final Join
+Codes wording uses the actual unavailable reason and specifies that viewing
+codes expire when sharing stops. All 12 focused redesign tests passed after
+that correction. The preceding local `scripts/check.sh` exited 0. It counted
+444 Swift cases across the app, core, and media probe suites, with nine opt-in
+skips and zero failures. The Python and Node checks, preview bridge, and all
+ten media probes passed. The package and logs are in
+`build/redesign-implementation/`.
+
+Native sample and loopback checks captured the changed screens in light and
+dark mode. The recorded assertions include follow-up failures for dark-mode
+Rename from the menu, light-mode Escape in chat identity, and the menu bar
+frame-save result. The permission scenario captured the initial state and
+recorded zero assertions. See `build/redesign-implementation/qa/`.
+
+GUI checks paused after the harness sent foreground keyboard shortcuts to
+Capture One during SetRelay PT-211. The harness now sends keys to the QA app
+PID, gives each run fresh output, and requires explicit selection of the
+menu bar test, which uses a desktop-wide click. The revised harness is ready
+for a rerun once the Mac desktop is available. System permission prompt and
+reopen behavior and physical transmitter tests are still pending.
+
+## Redesign implementation, 2026-12-05
+
+Austin approved all 15 proposals and the seven behavior changes in the
+[redesign gallery](redesign-proposals.html). This checkout implements them
+on `e1c9260`. It is a local developer build only, with no commit, release or
+delivery.
+
+1. **Stream address.** The link icon, Source → Enter Stream Address… and the
+   chooser card open one address field inline in the source popover, or on
+   the empty monitor. Return connects. A wrong scheme shows "Starts with
+   rtsp://" before connecting. While sharing, the Hold note stays. Name, Source
+   Wi-Fi and Remember (still on by default) live in Source Details. The form
+   sheet is gone.
+2. **Accsoon SEE.** The CineView guide has a Direct/Accsoon SEE switch, and
+   each route keeps its own Tested or Untested mark. The SEE route runs in
+   the chooser. The Wi-Fi step is ticked only from a joined `Accsoon_` network
+   or a recognized transmitter. Server and key have copy buttons, and the key
+   is never shown. While sharing, the switch needs an explicit "Receive from
+   SEE". The guide closes after this Mac confirms a picture. There is no Done
+   and no SEE sheet.
+3. **RTSP recovery.** The stage shows the address without credentials. A
+   click edits it, Return connects and Esc puts it back. Credentials carry
+   over only to the same host and port. Retry and another source are quiet
+   icons beside one "Retrying automatically" status. A closed window keeps
+   Choose a Window…. Denied capture uses the shared row from 04. The title
+   reads "No picture from this address" rather than "Can't reach", because
+   Setbeam cannot tell reachability from a missing picture.
+4. **Screen Recording.** The chooser, Settings and the monitor share one row
+   (`ScreenRecordingAccess.swift`) with four states. Not asked shows Allow…
+   (macOS's own request). Off shows Open System Settings. Reopen appears only
+   when a live ScreenCaptureKit listing succeeds while this process's check
+   still fails. On shows a green badge.
+5. **People.** The compact card is the invitation, collapsed. Its chevron
+   opens the Wi-Fi, address and print tools. The open state lives in the model
+   and stays while people arrive. An address problem, including the inline
+   Turn On Ask First and the IP link fallback, stays pinned on the collapsed
+   card above the requests. This Mac only shows Choose Network….
+6. **Viewing Wi-Fi.** A popover editor: a network list with Open marks, Other
+   network… for typed names with an Open checkbox, and a secure password field.
+   An explicit Save explains a missing password and keeps the draft after a
+   Keychain failure ("Try Again"). "Scan with a phone to test" sits beside
+   Save. Without Location access it offers typing and Show nearby names.
+7. **Join Codes.** The sheet and the window share `JoinCodesContent`. It opens
+   on a code that works. Watch, Wi-Fi and Both carry a lock and the reason
+   when unavailable. Choose Viewing Network… takes the middle whenever no code
+   can be shown, and a locked Wi-Fi code offers Re-enter Wi-Fi Password…. PDF,
+   Print and the expiry notice are in both; the window adds Keep on Top.
+8. **Floating viewers.** Rows reuse People's avatar, session, route, device,
+   ✓ and ✕, plus counts. The unverified-name note is behind ⓘ. Remove appears
+   only with Ask first on. The panel remains non-activating.
+9. **Local sound.** The toolbar speaker toggles directly. The icon shows on,
+   muted or no sound in this source. The tooltip, accessibility value and
+   right-click menu carry the input detail and "Viewers aren't affected".
+10. **Session title.** Edited in place in the source popover and People.
+    Return keeps the change, Esc reverts and clicking away keeps it. Source →
+    Rename Session… opens the popover field. The rename sheet is gone. Esc
+    uses a window-scoped key monitor (`onEscapeWhileEditing`), because the
+    field editor swallows SwiftUI's exit command.
+11. **Chat identity.** A live avatar and pointer preview, the name field, and
+    the 12 named swatches. Arrow keys move the selection and announce the
+    colour. Return or clicking outside keeps the change; Esc restores the
+    values from when it opened.
+12. **Save local frame.** The menu bar uses a save icon labeled Save local
+    frame, so the camera only means Attach Frame in chat. It uses the macOS
+    Save panel. The result shows in the panel: the file name with Show in
+    Finder, "No picture to save yet", or "Couldn't write there" with Choose
+    Another…. The main window no longer shows menu bar save errors.
+13. **Network.** One editable `.local` name with a one-line description, then
+    "Use in viewing links" and "Let viewers type it". The latter shows "Needs
+    Ask first" with Turn On Ask First before the switch is flipped. The tab now
+    has a minimum height, so the address section is visible.
+14. **Diagnostics.** Two rows: Copy (confirms "Copied" in place) and Session
+    Log → Show in Finder, with the privacy line on the log row. The hardware
+    note is removed; the evidence stays on the wireless cards and in the SEE
+    switch.
+15. **About.** Shows "Version 0.3.4 (46)" from the bundle, with a copy button.
+    The Developer build chip appears only without a release update feed (the
+    same rule Updates uses). Acknowledgments opens the licenses and the
+    bundled notices.
+
+Automated: local `scripts/check.sh` passed with 440 XCTest cases, nine opt-in
+skips and no failures. The Python, Node and preview bridge checks and all ten
+loopback media probes also passed. The new `RedesignBehaviorTests` cover the
+following:
+
+- address checks and credential handling
+- the Screen Recording state machine and its shared wording
+- Join Codes defaults and reasons
+- title fallback
+- the menu bar no-picture result
+- the Wi-Fi editor request
+- About version and developer label
+- SEE route evidence and SEE guide routing
+
+`SharingNavigationTests` reflect the removed sheets. The log is
+`build/redesign-implementation/check.log`.
+
+Native: the QA copy (`app.setbeam.qa.redesign`, build `dd5ea8c…`) ran with
+isolated preferences and PID-scoped accessibility in light and dark:
+
+- cold launch: 16/16 checks covered 01, 02, 03, 04, 10, 13, 14 and 15
+- loopback sample share: 16/16 checks covered 05, 06, 07, 08, 09 and 11
+- LAN sample share on `setbeam-qa.local`: 4/4 checks covered the pinned Ask
+  first fix after an admitted request, its inline fix, and Stop leaving local
+  monitoring running
+- Launch Services launch: 2/2 checks showed the chooser and Settings both
+  reading Not asked with Allow…
+
+Every run ended with an empty process group. Captures are in
+`build/redesign-implementation/qa/<appearance>-<scenario>-<id>/`.
+
+Limits:
+
+- Screen Recording: Off and Reopen were not produced on this Mac, because
+  that would change Austin's privacy settings. Shell-launched copies inherit
+  the terminal's grant, so they read On.
+- SEE: only "Waiting for picture…" was observed. The close on a confirmed
+  picture and every SEE behavior are untested with hardware.
+- Address problem: the IP link fallback branch of the pinned problem was not
+  produced natively.
+- Wi-Fi editor: the network list needs Location access, which the QA bundle
+  lacks; only manual entry was exercised. The Keychain failure state was not
+  exercised natively.
+- Join Codes: the Watch, Wi-Fi and Both code views need a non-loopback
+  network and are covered by unit tests.
+- Chat identity: arrow keys and VoiceOver were not exercised natively.
+- Menu bar save: the Save panel, the written frame and the in-panel result
+  were verified in dark before 05:47. The menu bar step is now opt-in
+  (`--include-menu-bar`), because it clicks on the desktop as a whole, and it
+  was not re-run while Capture One stayed open.
+- About: a release build without the label is checked by unit test only.
+
+QA incident: before 05:47, the harness sent keys through System Events to
+whatever app was in front. During Austin's PT-211 test this closed and quit
+Capture One twice (05:18:33 and 05:30:37). The keys now go only to the QA
+process (`ax key` and `ax type` with `postToPid`). The Launch Services
+launcher no longer activates the app. The permission run keeps the app's own
+files in `/private/tmp`, because writing to this volume made macOS ask for
+removable-volume access.
+
+Package: `build/redesign-implementation/Setbeam.app`. It is an ad-hoc signed,
+release-configuration developer build with no update feed, version 0.3.4 (46).
+The build passed its signature, bundled dependency and linkage audits. The ZIP
+is `build/redesign-implementation/Setbeam-Redesign-Developer.zip`
+(66,621,311 bytes, SHA-256
+`9765046b72c0dc66494a45a7139e18ac00f1b551e9e06fedf9f15167f5903359`). The
+extracted copy passed `codesign --verify --deep --strict` and has the same
+executable. Its bundle identifier is `app.setbeam.mac`, the same as the
+installed app, so it should not be installed over Austin's copy.
+
+## macOS redesign audit, 2026-12-05
+
+The [standalone HTML audit](redesign-audit.html) documents 15 UI gaps in
+Setbeam 0.3.4 build 46 at `e1c9260`. Four are marked first for follow-up:
+editing an unreachable RTSP address, keeping invitation actions available
+after someone requests access, simplifying the viewing Wi-Fi editor, and
+giving the separate Join Codes window the same network recovery as its sheet.
+The audit uses light and dark native captures and loopback sample sharing.
+It identifies source-only findings separately. The report's embedded images,
+internal links, and layout down to 320 px passed a local Chromium check.
+
+The [before-and-after gallery](redesign-proposals.html) has a proposal for
+each finding, with short task paths and mockups of the relevant recovery and
+permission states. The gallery lists seven behavior decisions for review.
+The local Chrome check covered light and dark layouts down to 320 px.
+
 ## Short address recovery, 2026-12-03
 
 A saved short address can be paused when Ask first is off. People and

@@ -24,6 +24,8 @@ struct ViewerRequestRow: View {
     let viewer: ViewerActivity
     var framed = true
     var returnAccessibilityFocus: () -> Void = {}
+    /// Called after a decision is accepted, for example to close the floating list when nobody is left.
+    var answered: () -> Void = {}
     @AccessibilityFocusState private var decisionFocused: Bool?
 
     var body: some View {
@@ -51,6 +53,7 @@ struct ViewerRequestRow: View {
             if model.answer(request, admit: admit) {
                 if hadFocus { returnAccessibilityFocus() }
                 request.announceDecision(admit: admit)
+                answered()
             }
         } label: {
             Image(systemName: admit ? "checkmark" : "xmark").font(.system(size: 13, weight: .bold))
@@ -202,7 +205,7 @@ private struct ViewerDetails: View {
     }
 }
 
-private struct ViewerDeviceIcon: View {
+struct ViewerDeviceIcon: View {
     let viewer: ViewerActivity
     var body: some View {
         let title = viewer.onThisMac ? "This Mac" : viewer.label
@@ -211,7 +214,7 @@ private struct ViewerDeviceIcon: View {
     }
 }
 
-private struct ViewerStatus {
+struct ViewerStatus {
     let viewer: ViewerActivity
     let holding: Bool
 

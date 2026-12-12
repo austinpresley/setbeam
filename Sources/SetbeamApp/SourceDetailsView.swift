@@ -8,17 +8,22 @@ import SetbeamCore
 struct SourceDetailsView: View {
     @ObservedObject var model: SessionModel
     var back: (() -> Void)?
+    var editAddress: (() -> Void)?
     @State private var name: String
+    @State private var sourceWiFi: String
     @State private var password: String
     @State private var pendingAudio: String?
     /// Rejoin was switched on and waits for the transmitter's password or an open-network choice.
     @State private var rejoinPending = false
     @FocusState private var nameFocused: Bool
+    @FocusState private var wifiFocused: Bool
 
-    init(model: SessionModel, back: (() -> Void)? = nil) {
+    init(model: SessionModel, back: (() -> Void)? = nil, editAddress: (() -> Void)? = nil) {
         self.model = model
         self.back = back
+        self.editAddress = editAddress
         _name = State(initialValue: model.setup?.name ?? "")
+        _sourceWiFi = State(initialValue: model.setup?.sourceWiFi ?? "")
         _password = State(initialValue: model.transmitterWiFiPassword)
     }
     static func values(_ model: SessionModel) -> SourceDetailsDraft {
@@ -44,18 +49,26 @@ struct SourceDetailsView: View {
                             .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Spacer(minLength: 0)
                         if setup.networkProfile == nil {
-                            iconButton("Edit Stream Address", symbol: "pencil") { model.openNetworkSource() }
+                            iconButton("Edit Stream Address", symbol: "pencil") { if let editAddress { editAddress() } else { model.openNetworkSource() } }
                         }
                     }
                 } else if setup.kind == .incoming {
-                    Button("Accsoon SEE Setup…") { model.present(.incoming) }.controlSize(.small)
+                    HStack(spacing: 8) {
+                        Label("Accsoon SEE route", systemImage: "arrow.down.to.line").font(.caption)
+                        Label("Untested", systemImage: "flask").font(.caption).foregroundStyle(SetbeamChrome.amberText)
+                            .help("The SEE route has not been tested with CineView hardware")
+                        Spacer(minLength: 0)
+                        iconButton("Show the SEE steps", symbol: "list.number") { model.openSEEGuide() }
+                    }
                 }
+                if (setup.kind == .network && setup.networkProfile == nil) || setup.kind == .incoming { wifiRow }
             }
         }.padding(14).frame(width: 330, alignment: .leading)
-            .onChange(of: model.setup?.id) { _, _ in name = model.setup?.name ?? "" }
+            .onChange(of: model.setup?.id) { _, _ in name = model.setup?.name ?? ""; sourceWiFi = model.setup?.sourceWiFi ?? "" }
+            .onChange(of: wifiFocused) { _, focused in if !focused { commitWiFi() } }
             .onChange(of: model.transmitterWiFiPassword) { _, value in password = value }
             .onChange(of: nameFocused) { _, focused in if !focused { commitName() } }
-            .onDisappear(perform: commitName)
+            .onDisappear { commitName(); commitWiFi() }
             .confirmationDialog("Reconnect this source and put viewers on Hold?", isPresented: Binding(
                 get: { pendingAudio != nil }, set: { if !$0 { pendingAudio = nil } }), titleVisibility: .visible) {
                 Button("Change Sound Input") { if let pendingAudio { apply { $0.audioID = pendingAudio } }; pendingAudio = nil }
@@ -195,6 +208,23 @@ struct SourceDetailsView: View {
         }
     }
 
+    /// Optional. Names the network the source is on, for reconnect guidance.
+    private var wifiRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wifi").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("Source Wi-Fi", text: $sourceWiFi, prompt: Text("Source Wi-Fi · Optional"))
+                .textFieldStyle(.roundedBorder).focused($wifiFocused).onSubmit(commitWiFi)
+                .accessibilityLabel("Source Wi-Fi, optional")
+                .help("The Wi-Fi this source is on, for reconnect guidance. Optional.")
+        }
+    }
+
+    private func commitWiFi() {
+        guard let setup = model.setup, setup.kind == .network || setup.kind == .incoming else { return }
+        let value = sourceWiFi.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value != setup.sourceWiFi { model.rememberSourceWiFi(value) }
+    }
+
     private func iconButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 26, height: 26).contentShape(Rectangle())
@@ -241,60 +271,6 @@ struct SourceDetailsView: View {
         if plan.reconnect { model.connect(plan.source, remember: plan.remember) }
     }
 }
-
-struct NetworkSourceView: View {
-    @ObservedObject var model: SessionModel
-    @State private var address: String
-    @State private var name: String
-    @State private var sourceWiFi: String
-    @State private var remember: Bool
-    @State private var problem: String?
-    @FocusState private var streamFocused: Bool
-
-    init(model: SessionModel) {
-        self.model = model
-        let current = model.setup?.kind == .network
-        _address = State(initialValue: model.savedNetworkURL)
-        _remember = State(initialValue: model.rememberSetup)
-        _name = State(initialValue: current ? model.setup?.name ?? "Network source" : "Network source")
-        _sourceWiFi = State(initialValue: current ? model.setup?.sourceWiFi ?? "" : "")
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Enter Stream Address").font(.title2.weight(.semibold))
-            Text("Receive a computer display, camera, or another output over RTSP.").foregroundStyle(.secondary)
-            Form {
-                TextField("Source name", text: $name)
-                TextField("Stream address", text: $address, prompt: Text("rtsp://source:port/path")).focused($streamFocused).accessibilityLabel("Stream address")
-                TextField("Source Wi-Fi", text: $sourceWiFi, prompt: Text("Optional, for reconnect guidance"))
-                Toggle("Remember after picture is confirmed", isOn: $remember)
-            }
-            Text("Use a complete H.264 RTSP address. Saved addresses and credentials stay in Keychain.")
-                .font(.caption).foregroundStyle(.secondary)
-            if model.state.sharing {
-                Label("Connecting puts viewers on Hold. Resume after checking the new picture.", systemImage: "pause.circle")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if let problem { Text(problem).font(.caption).foregroundStyle(.orange) }
-            HStack {
-                Button("Back to Sources") { model.openSources() }.keyboardShortcut("[", modifiers: .command)
-                Spacer()
-                Button("Cancel") { model.sheet = nil }.keyboardShortcut(.cancelAction)
-                Button("Connect", action: connect).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
-            }
-        }.padding(24).frame(width: 480).onAppear { streamFocused = true }.onExitCommand { model.sheet = nil }
-    }
-    private func connect() {
-        do { _ = try VideoSource.network(address).validated() }
-        catch { problem = error.localizedDescription; return }
-        var setup = model.setup?.kind == .network && model.savedNetworkURL == address ? model.setup! : SourceSetup(kind: .network, name: name)
-        setup.name = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Network source" : name
-        setup.networkAddress = VideoSource.safeAddress(address); setup.sourceWiFi = sourceWiFi
-        model.connect(setup, address: address, remember: remember)
-    }
-}
-
 
 extension InputKind {
     var detailsTitle: String {

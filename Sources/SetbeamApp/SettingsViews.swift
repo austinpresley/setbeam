@@ -30,68 +30,73 @@ struct HardwareArtwork: View {
     }
 }
 
-struct IncomingSetupView: View {
+/// The version and build you'd read out on a support call, with the developer label only on developer
+/// builds and the credits one button away.
+struct AboutView: View {
     @ObservedObject var model: SessionModel
-    @State private var ssid = ""
-    @State private var showDetails = true
-    @State private var copied = ""
+    @State private var copied = false
+    @State private var showingCredits = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack(spacing: 14) {
-                HardwareArtwork(symbol: "antenna.radiowaves.left.and.right", size: 58)
-                VStack(alignment: .leading, spacing: 5) { Text("CineView Master 4K").font(.title2.weight(.semibold)); Text("Connect through Accsoon SEE").font(.callout).foregroundStyle(.secondary) }
+        let info = AboutInfo(bundle: .main)
+        VStack(spacing: 14) {
+            Image(nsImage: AppAssets.icon ?? NSApplication.shared.applicationIconImage).resizable().frame(width: 72, height: 72)
+                .accessibilityHidden(true)
+            Text("Setbeam").font(.title2.weight(.semibold))
+            HStack(spacing: 6) {
+                Text(info.versionLine).font(.callout.monospacedDigit()).foregroundStyle(.secondary).textSelection(.enabled)
+                Button {
+                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString("Setbeam \(info.versionLine)", forType: .string)
+                    copied = true
+                    Task { try? await Task.sleep(nanoseconds: 2_000_000_000); copied = false }
+                } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
+                    .buttonStyle(.borderless).help(copied ? "Copied" : "Copy version and build")
+                    .accessibilityLabel(copied ? "Version copied" : "Copy version and build")
             }
-            if model.localReady {
-                Label("Picture confirmed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                Text(model.audiencePresentation.incomingReadyDetail).font(.callout).foregroundStyle(.secondary)
-            } else {
-                VStack(alignment: .leading, spacing: 18) {
-                    step("wifi", "Join the transmitter's Wi-Fi", "Power the transmitter and connect its HDMI or SDI input. Join the 5 GHz Wi-Fi shown on its display, usually Accsoon_ followed by the unit's four characters.")
-                    TextField("Wi-Fi name", text: $ssid, prompt: Text("Optional. Remember the name for next time.")).textFieldStyle(.roundedBorder)
-                    Button("Open Wi-Fi Settings") { model.openWiFiSettings() }.buttonStyle(.link)
-                    step("play.rectangle", "Open your picture in Accsoon SEE", "Choose CineView Master 4K and start monitoring. A picture in SEE confirms the transmitter connection first.")
-                    step("arrow.down.to.line", "Send the picture to Setbeam", "In SEE's Control Center, choose Push Stream, select RTMP, and use the connection details below. Then start streaming.")
-                }
+            if info.developerBuild {
+                Text("Developer build").font(.caption.weight(.semibold)).foregroundStyle(SetbeamChrome.amberText)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(SetbeamChrome.amber.opacity(0.16), in: Capsule())
+                    .help("Built locally. It does not check for updates.")
             }
-            DisclosureGroup("Connection details for Accsoon SEE", isExpanded: $showDetails) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Paste these into Accsoon SEE. Keep the stream key private.").font(.caption).foregroundStyle(.secondary)
-                    HStack { Text(model.incomingServer).font(.callout).textSelection(.enabled); Spacer(); Button(copied == "server" ? "Copied" : "Copy server") { copy(model.incomingServer, label: "server") } }
-                    HStack { Text("Private stream key").font(.callout); Spacer(); Button(copied == "key" ? "Copied" : "Copy stream key") { copy(model.incomingStreamKey, label: "key") } }
-                    if IncomingDestination.isLocalOnly(model.incomingServer) { Text("The destination currently works on this Mac only. Join the transmitter's network to receive a stream from another device.").font(.caption).foregroundStyle(.secondary) }
-                }.padding(.top, 10)
-            }
-            Text("This is a candidate connection route. Receiving sample video does not establish CineView hardware compatibility.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("Choose another source") { model.openSources() }
-                Spacer(); Button("Done") { model.rememberSourceWiFi(ssid); model.sheet = nil }.keyboardShortcut(.defaultAction)
-            }
-        }.padding(28).frame(width: 550).onAppear { ssid = model.setup?.sourceWiFi ?? "" }
+            Button("Acknowledgments") { showingCredits.toggle() }
+                .popover(isPresented: $showingCredits, arrowEdge: .bottom) { credits }
+            Text("Based on Holly Share by Faini Made").font(.caption).foregroundStyle(.secondary)
+            HStack { Spacer(); Button("Done") { model.sheet = nil }.keyboardShortcut(.defaultAction) }
+        }.padding(24).frame(width: 340)
+            .onExitCommand { model.sheet = nil }
     }
-    private func step(_ symbol: String, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(.secondary).frame(width: 25)
-            VStack(alignment: .leading, spacing: 4) { Text(title).font(.callout.weight(.medium)); Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-        }
-    }
-    private func copy(_ value: String, label: String) {
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(value, forType: .string); copied = label
+
+    private var credits: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Licenses").font(.headline)
+            Text("MIT notice, MediaMTX, FFmpeg, Opus").font(.callout)
+            Text("Based on Holly Share, copyright 2026 Faini Made. The bundled notices include each license, version, build information and source.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button("Open Bundled Notices") { NSWorkspace.shared.open(AppAssets.root.appendingPathComponent("Licenses")) }
+        }.padding(16).frame(width: 280)
     }
 }
 
-struct AboutView: View {
-    @ObservedObject var model: SessionModel
-    var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            HStack(spacing: 12) {
-                Image(nsImage: AppAssets.icon ?? NSApplication.shared.applicationIconImage).resizable().frame(width: 64, height: 64).accessibilityHidden(true)
-                Text("Setbeam").font(.title2.weight(.semibold))
-            }
-            Text("Monitor and share video feeds.")
-            Text("Developer build. Physical hardware compatibility remains under test.").font(.caption).foregroundStyle(.secondary)
-            Text("Based on Holly Share by Faini Made. Includes MediaMTX, FFmpeg, and Opus. Bundled notices include licenses, versions, build information, and sources.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack { Button("Open source notices") { NSWorkspace.shared.open(AppAssets.root.appendingPathComponent("Licenses")) }; Spacer(); Button("Done") { model.sheet = nil }.keyboardShortcut(.defaultAction) }
-        }.padding(28).frame(width: 420)
+/// What About reports, read from the app bundle.
+struct AboutInfo: Equatable {
+    let version: String?
+    let build: String?
+    /// Only release builds carry the update feed, the same rule Updates uses.
+    let developerBuild: Bool
+
+    init(version: String?, build: String?, feedURL: String?) {
+        self.version = version; self.build = build
+        developerBuild = UpdateAvailability.resolve(feedURL: feedURL, arguments: [], environment: [:]) == .noFeed
+    }
+    init(bundle: Bundle) {
+        self.init(version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                  build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+                  feedURL: bundle.object(forInfoDictionaryKey: "SUFeedURL") as? String)
+    }
+    var versionLine: String {
+        guard let version else { return "Version unavailable" }
+        return build.map { "Version \(version) (\($0))" } ?? "Version \(version)"
     }
 }
 

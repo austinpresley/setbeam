@@ -39,12 +39,13 @@ struct ChromeIconButton: View {
     var badge: Int
     var badgeColor: Color
     var hint: String?
+    var value: String?
     let action: () -> Void
 
     init(_ title: String, symbol: String, size: CGFloat = 32, height: CGFloat = 28, iconSize: CGFloat = 16, selected: Bool = false,
-         badge: Int = 0, badgeColor: Color = SetbeamChrome.red, hint: String? = nil, action: @escaping () -> Void) {
+         badge: Int = 0, badgeColor: Color = SetbeamChrome.red, hint: String? = nil, value: String? = nil, action: @escaping () -> Void) {
         self.title = title; self.symbol = symbol; self.size = size; self.height = height; self.iconSize = iconSize
-        self.selected = selected; self.badge = badge; self.badgeColor = badgeColor; self.hint = hint; self.action = action
+        self.selected = selected; self.badge = badge; self.badgeColor = badgeColor; self.hint = hint; self.value = value; self.action = action
     }
 
     var body: some View {
@@ -56,7 +57,7 @@ struct ChromeIconButton: View {
                 }
         }.buttonStyle(ChromeButtonStyle(selected: selected))
             .help(hint ?? title).accessibilityLabel(title)
-            .accessibilityValue(badge == 0 ? "" : "\(badge)")
+            .accessibilityValue(value ?? (badge == 0 ? "" : "\(badge)"))
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -106,5 +107,63 @@ struct SetbeamChip: View {
         Label(title, systemImage: symbol).font(.system(size: 10, weight: .semibold)).lineLimit(1)
             .foregroundStyle(tint).padding(.horizontal, 6).padding(.vertical, 4)
             .background(tint.opacity(0.12), in: Capsule())
+    }
+}
+
+/// Esc while something edits in place. The text field editor keeps Esc from reaching SwiftUI's exit
+/// command, so a key monitor handles it only while `active`, and only for this view's window.
+struct EscapeToCancel: ViewModifier {
+    let active: Bool
+    let action: () -> Void
+    @State private var box = MonitorBox()
+
+    func body(content: Content) -> some View {
+        content
+            .background(WindowReader { box.window = $0 }.frame(width: 0, height: 0))
+            .onChange(of: active, initial: true) { _, on in if on { install() } else { box.remove() } }
+            .onDisappear { box.remove() }
+    }
+
+    private func install() {
+        let box = box, action = action
+        box.remove()
+        box.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  box.owns(event.window) else { return event }
+            action()
+            return nil
+        }
+    }
+
+    final class MonitorBox {
+        var monitor: Any?
+        weak var window: NSWindow?
+        func remove() { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
+        /// Keys for a popover's field arrive at the window the popover hangs from.
+        func owns(_ target: NSWindow?) -> Bool {
+            guard let window else { return true }
+            guard let target else { return false }
+            return target === window || target === window.parent || target.childWindows?.contains(window) == true
+        }
+        deinit { remove() }
+    }
+
+    private struct WindowReader: NSViewRepresentable {
+        let found: (NSWindow?) -> Void
+        init(_ found: @escaping (NSWindow?) -> Void) { self.found = found }
+        func makeNSView(context: Context) -> NSView { Anchor(found: found) }
+        func updateNSView(_ nsView: NSView, context: Context) { found(nsView.window) }
+        final class Anchor: NSView {
+            let found: (NSWindow?) -> Void
+            init(found: @escaping (NSWindow?) -> Void) { self.found = found; super.init(frame: .zero) }
+            required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+            override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); found(window) }
+        }
+    }
+}
+
+extension View {
+    func onEscapeWhileEditing(_ active: Bool, perform action: @escaping () -> Void) -> some View {
+        modifier(EscapeToCancel(active: active, action: action))
     }
 }

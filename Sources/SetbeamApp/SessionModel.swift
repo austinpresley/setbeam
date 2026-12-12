@@ -6,7 +6,14 @@ import CoreImage
 import IOKit.pwr_mgt
 import SetbeamCore
 
-enum AppSheet: String, Identifiable { case connection, networkSource, incoming, join, rename, about, permissions; var id: String { rawValue } }
+/// What happened to a Save local frame request, reported where the save started.
+enum FrameSaveResult: Equatable {
+    case saved(URL)
+    case noPicture
+    case writeFailed
+}
+
+enum AppSheet: String, Identifiable { case connection, join, about, permissions; var id: String { rawValue } }
 
 @MainActor final class SessionModel: ObservableObject {
     @Published var title: String { didSet { if !integration { defaults.set(title, forKey: "sessionTitle") }; publishGatewayState() } }
@@ -216,6 +223,23 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
     private lazy var floating = FloatingPreviewWindow(model: self)
     private let joinCodeWindow = JoinCodeWindow()
     func showJoinCodeWindow() { loadViewingWiFi(); joinCodeWindow.show(model: self) }
+    /// One Screen Recording state for the chooser, Settings and the monitor.
+    private(set) lazy var screenAccess = ScreenRecordingAccess(defaults: defaults)
+    /// Asks the source popover to open its stream-address page, replacing the earlier form sheet.
+    @Published var streamAddressRequest = 0
+    /// Asks the source popover to open with the session title being edited.
+    @Published var renameSessionRequest = 0
+    /// Set until the session title field that a rename request opened has started editing.
+    var renameSessionPending = false
+    /// The wireless guide to open when Choose a source appears, such as the SEE route from recovery.
+    @Published var wirelessGuideRequest: TransmitterRoute?
+    /// Keeps the People invitation tools open while requests and viewers arrive.
+    @Published var invitationToolsExpanded = false
+    /// Asks People to open the viewing Wi-Fi editor, for example from Join Codes.
+    @Published var viewingWiFiEditorRequest = 0
+    var viewingWiFiEditorPending = false
+    /// The result of the last Save local frame started from the menu bar, shown where it started.
+    @Published var menuBarFrameResult: FrameSaveResult?
 
     init(initialState: SessionState = SessionState(), preferences: UserDefaults? = nil) {
         state = initialState
@@ -541,7 +565,9 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
         return "Private preview"
     }
     var recoveryTitle: String {
-        if let request = deniedSourceRequest { return "Allow \(request.permission.title) Access" }
+        if let request = deniedSourceRequest {
+            return request.permission == .screenRecording ? "\(ScreenRecordingState.name) is off" : "Allow \(request.permission.title) Access"
+        }
         guard let setup else { return "Your picture starts here" }
         if connectingToPicture { return "Connecting to \(setup.name)" }
         if setup.kind == .capture && !captureDevices.contains(where: { $0.id == setup.videoID && !$0.audio }) { return "Connect \(setup.deviceName ?? setup.name)" }
@@ -812,12 +838,43 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
             transmitterWiFiPassword = transmitterOpenNetwork ? "" : SecureSettings.read(identity.credentialAccount) ?? ""
         }
     }
+    /// Opens the address field in the source popover. Return connects; name, Source Wi-Fi and Remember
+    /// wait in Source Details until there is a picture to name.
     func openNetworkSource() {
-        present(.networkSource) {
-            let activeAddress = setup?.networkProfile == .pyroH ? nil : activeNetworkURL
-            savedNetworkURL = Self.networkSourcePrefill(kind: setup?.kind, activeAddress: activeAddress)
-                ?? provenSetup.flatMap { $0.kind == .network && $0.networkProfile == nil ? SecureSettings.read($0.credentialAccount) : nil } ?? ""
-        }
+        let activeAddress = setup?.networkProfile == .pyroH ? nil : activeNetworkURL
+        savedNetworkURL = Self.networkSourcePrefill(kind: setup?.kind, activeAddress: activeAddress)
+            ?? provenSetup.flatMap { $0.kind == .network && $0.networkProfile == nil ? SecureSettings.read($0.credentialAccount) : nil } ?? ""
+        sheet = nil
+        streamAddressRequest &+= 1
+        monitorWindow?.makeKeyAndOrderFront(nil)
+    }
+    /// The full address currently monitored, for editing in place. Nil for profiles that own their address.
+    var editableNetworkAddress: String? {
+        guard setup?.kind == .network, setup?.networkProfile == nil else { return nil }
+        return activeNetworkURL ?? savedNetworkURL
+    }
+    /// Connects a typed RTSP address. A different address starts a new source; the same address keeps its setup.
+    func connectStreamAddress(_ address: String, keepingSetup: Bool) {
+        let remember = keepingSetup ? rememberSetup : true
+        var candidate = keepingSetup && setup?.kind == .network ? setup! : SourceSetup(kind: .network, name: "Network source")
+        candidate.networkAddress = VideoSource.safeAddress(address)
+        if !keepingSetup { candidate.sourceWiFi = "" }
+        connect(candidate, address: address, remember: remember)
+    }
+    /// Opens Choose a source on the Accsoon SEE route of the CineView guide.
+    func openSEEGuide() {
+        wirelessGuideRequest = .see
+        openSources(category: .wireless)
+    }
+    func renameSession() {
+        sheet = nil
+        renameSessionPending = true
+        renameSessionRequest &+= 1
+        monitorWindow?.makeKeyAndOrderFront(nil)
+    }
+    func setSessionTitle(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        title = trimmed.isEmpty ? "My feed" : trimmed
     }
     nonisolated static func networkSourcePrefill(kind: InputKind?, activeAddress: String?) -> String? {
         kind == .network ? activeAddress : nil
@@ -831,6 +888,14 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
         if sharingInWindow { sharingWindow?.makeKeyAndOrderFront(nil) }
     }
     func showSharingStatus() { showSharing(sharingSection ?? lastSharingSection) }
+    /// Opens the viewing Wi-Fi editor in People, for example from a locked Wi-Fi code.
+    func editViewingWiFi() {
+        if sheet == .join { sheet = nil }
+        invitationToolsExpanded = true
+        viewingWiFiEditorPending = true
+        showSharing(.viewers)
+        viewingWiFiEditorRequest &+= 1
+    }
     func showViewingNetwork() { prepareSharingDraft(); selectSettings(.network); settingsRequest &+= 1 }
     func showAudienceControls() { prepareSharingDraft(); audienceControlsShown = true }
     func prepareSharingDraft() {
@@ -864,7 +929,7 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
         }
         connect(saved, address: address)
     }
-    func connect(_ candidate: SourceSetup, address: String? = nil, remember: Bool = true) {
+    func connect(_ candidate: SourceSetup, address: String? = nil, remember: Bool = true, keepChooser: Bool = false) {
         guard !busy, !shuttingDown else { return }
         let chosen: VideoSource
         do { chosen = try candidate.source(address: address).validated() }
@@ -872,7 +937,8 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
             if candidate.networkProfile == .pyroH, !state.monitoring { setup = candidate }
             self.error = error.localizedDescription; return
         }
-        busy = true; error = nil; deniedSourceRequest = nil; sheet = nil
+        busy = true; error = nil; deniedSourceRequest = nil
+        if !(keepChooser && sheet == .connection) { sheet = nil }
         let discovery = sourceBrowser.stop()
         rejoinAttempt?.revoke()
         Task {
@@ -880,7 +946,9 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
             await viewingWiFiScan?.value
             await discovery?.value
             guard !shuttingDown else { return }
-            if let denied = await Self.deniedPermission(for: candidate) {
+            let denied = await Self.deniedPermission(for: candidate)
+            if candidate.kind.isMacCapture { screenAccess.noteRequested() }
+            if let denied {
                 guard !shuttingDown else { return }
                 recordDeniedSource(DeniedSourceRequest(candidate: candidate, address: address, remember: remember, permission: denied))
                 return
@@ -921,7 +989,7 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
                 publishGatewayState()
                 if restoreFloating { floating.show() }
                 preparingConnection = false; busy = false
-                if candidate.kind == .incoming && candidate.confirmedAt == nil { present(.incoming) }
+                if candidate.kind == .incoming && candidate.confirmedAt == nil && sheet != .connection { openSEEGuide() }
                 if integration && !changingSource { await startSharingNow(); writeIntegrationSession() }
             } catch {
                 guard !shuttingDown else { return }
@@ -1100,12 +1168,16 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
         store.forget(); provenSetup = nil
         if current { rememberSetup = false }
     }
-    func prepareAccsoon() {
+    /// Starts receiving from Accsoon SEE. From the wireless guide the chooser stays open on the SEE route
+    /// so the server and key are copied beside the step that uses them.
+    func prepareAccsoon(keepChooser: Bool = false) {
         let saved = provenSetup?.kind == .incoming ? provenSetup : nil
         let candidate = saved ?? SourceSetup(kind: .incoming, name: "CineView Master 4K", deviceName: "Accsoon CineView Master 4K")
         let key = saved.flatMap { SecureSettings.read($0.credentialAccount) } ?? UUID().uuidString.replacingOccurrences(of: "-", with: "")
-        connect(candidate, address: key)
+        connect(candidate, address: key, keepChooser: keepChooser)
     }
+    /// The Wi-Fi this Mac is on when it matches the transmitter's naming, for the guide's first step.
+    var transmitterWiFiName: String? { transmitterWiFi.connectedName }
     func rememberSourceWiFi(_ value: String) {
         guard var setup else { return }; setup.sourceWiFi = value; self.setup = setup
         setupConfirmed = false; readiness = SetupReadiness()
@@ -1786,14 +1858,26 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
         NSWorkspace.shared.open(request.permission.settingsURL)
     }
     private var savingFrame = false
-    func saveFrame() {
-        guard localReady, !savingFrame else { return }
-        let relayPicture = localPlayer.decoderGeneration.flatMap { localPlayer.freshPicture(for: $0) }
-        let screenGeneration = currentRuntime?.readyScreenPreviewGeneration
-        guard relayPicture != nil || screenGeneration != nil else {
-            error = "The frame could not be saved. Wait for the picture and try again."
+    /// Saves the local picture through the macOS Save panel. A save started in the menu bar panel reports
+    /// its result there, where the operator clicked, rather than in the main window.
+    func saveFrame(fromMenuBar: Bool = false) {
+        guard localReady, !savingFrame else {
+            if fromMenuBar && !localReady { menuBarFrameResult = .noPicture }
             return
         }
+        if fromMenuBar { menuBarFrameResult = nil }
+        let report: (FrameSaveResult) -> Void = { [weak self] result in
+            guard let self else { return }
+            if fromMenuBar { self.menuBarFrameResult = result; return }
+            switch result {
+            case .noPicture: self.error = "The frame could not be saved. Wait for the picture and try again."
+            case .writeFailed: self.error = "The frame could not be saved. Check the destination and try again."
+            case .saved: break
+            }
+        }
+        let relayPicture = localPlayer.decoderGeneration.flatMap { localPlayer.freshPicture(for: $0) }
+        let screenGeneration = currentRuntime?.readyScreenPreviewGeneration
+        guard relayPicture != nil || screenGeneration != nil else { report(.noPicture); return }
         savingFrame = true
         Task {
             defer { savingFrame = false }
@@ -1805,17 +1889,19 @@ enum AppSheet: String, Identifiable { case connection, networkSource, incoming, 
                     guard !shuttingDown, let screenGeneration, currentRuntime?.readyScreenPreviewGeneration == screenGeneration,
                           localPlayer.hasFreshScreenPicture(for: screenGeneration) else { throw CancellationError() }
                 } catch {
-                    if !shuttingDown { self.error = "The frame could not be saved. Wait for the picture and try again." }
+                    if !shuttingDown { report(.noPicture) }
                     return
                 }
             }
             guard !shuttingDown else { return }
+            if fromMenuBar { NSApp.activate(ignoringOtherApps: true) }
             let panel = NSSavePanel(); panel.nameFieldStringValue = "\(title.isEmpty ? "Setbeam" : title)-frame.jpg"; panel.allowedContentTypes = [.jpeg]
             guard panel.runModal() == .OK, let destination = panel.url else { return }
             do {
                 try await Task.detached(priority: .userInitiated) { try LocalFrameExport.save(picture, to: destination) }.value
+                report(.saved(destination))
             } catch {
-                self.error = "The frame could not be saved. Check the destination and try again."
+                report(.writeFailed)
             }
         }
     }

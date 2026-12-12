@@ -19,7 +19,7 @@ struct SourceStartView: View {
         case .customScreen:
             CustomScreenView(model: model, back: { page = .newScreen }, done: { page = .sources })
                 .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-        case .sources, .details: sources
+        case .sources, .details, .address: sources
         }
     }
 
@@ -49,7 +49,11 @@ struct SourceStartView: View {
                     .buttonStyle(.plain).padding(.leading, 6)
                     .help("Monitor labeled sample media").accessibilityLabel("Play sample media")
             }
+            if page == .address {
+                StreamAddressEntry(model: model) { page = .sources }.frame(maxWidth: 460)
+            }
         }.padding(16).disabled(model.busy)
+            .onChange(of: model.streamAddressRequest) { _, _ in if model.setup == nil { page = .address } }
             .task { model.refreshCaptureDevices() }
             .task(id: model.screenDisplays.map(\.id)) {
                 while !Task.isCancelled {
@@ -240,14 +244,16 @@ struct RoundIconButton: View {
     let title: String
     let symbol: String
     var size: CGFloat = 36
+    var selected = false
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size * 0.42)).foregroundStyle(.white.opacity(0.88))
+            Image(systemName: symbol).font(.system(size: size * 0.42)).foregroundStyle(.white.opacity(selected ? 1 : 0.88))
                 .frame(width: size, height: size)
-                .background(.white.opacity(0.08), in: Circle())
+                .background(selected ? SetbeamChrome.blue : .white.opacity(0.08), in: Circle())
                 .overlay { Circle().strokeBorder(.white.opacity(0.13), lineWidth: 1) }
                 .contentShape(Circle())
         }.buttonStyle(.plain).help(title).accessibilityLabel(title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

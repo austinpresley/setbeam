@@ -83,10 +83,16 @@ final class SharingNavigationTests: XCTestCase {
         XCTAssertNil(model.sheet, "Source settings open inside the source popover, not as a sheet")
         XCTAssertEqual(model.sourceDetailsRequest, 1)
         model.openNetworkSource()
-        XCTAssertEqual(model.sheet, .networkSource)
+        XCTAssertNil(model.sheet, "The stream address opens in the source popover, not a form sheet")
+        XCTAssertEqual(model.streamAddressRequest, 1)
+        model.renameSession()
+        XCTAssertNil(model.sheet, "The session title is edited in place")
+        XCTAssertEqual(model.renameSessionRequest, 1)
+        XCTAssertTrue(model.renameSessionPending)
+        model.present(.about)
         model.showSharing(.viewers)
-        XCTAssertEqual(model.sheet, .networkSource, "A request review preserves the source form")
-        XCTAssertTrue(model.sharingInWindow, "Use the separate window while a modal source task is open")
+        XCTAssertEqual(model.sheet, .about, "A request review preserves an open sheet")
+        XCTAssertTrue(model.sharingInWindow, "Use the separate window while a sheet is open")
         XCTAssertEqual(model.setup?.id, setup.id)
         XCTAssertFalse(model.state.sharing)
         XCTAssertFalse(model.state.holding)
@@ -152,7 +158,7 @@ final class SharingNavigationTests: XCTestCase {
         model.setup = SourceSetup(kind: .network, name: "Computer display")
         model.openSourceDetails()
         XCTAssertEqual(model.sourceDetailsRequest, 1)
-        for next in [AppSheet.connection, .networkSource, .rename, .join, .about] {
+        for next in [AppSheet.connection, .join, .about] {
             var prepared = false
             XCTAssertTrue(model.present(next) { prepared = true })
             XCTAssertTrue(prepared)

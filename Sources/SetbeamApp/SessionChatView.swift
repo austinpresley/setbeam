@@ -111,7 +111,7 @@ struct SessionChatView: View {
                 }.buttonStyle(.plain).foregroundStyle(.secondary)
                     .disabled(!model.canCaptureChatFrame || model.chatCapturing)
                     .help(captureHelp)
-                    .accessibilityLabel(model.canCaptureChatFrame && !model.chatCapturing ? "Capture Frame" : "Capture Frame. \(captureHelp)")
+                    .accessibilityLabel(model.canCaptureChatFrame && !model.chatCapturing ? "Attach Frame" : "Attach Frame. \(captureHelp)")
                 HStack(alignment: .bottom, spacing: 6) {
                     TextField("Message everyone", text: $model.chatText, axis: .vertical)
                         .lineLimit(1...5).textFieldStyle(.plain).focused($composing)
@@ -170,14 +170,7 @@ struct SessionChatView: View {
     }
 
     private var identityEditor: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Your chat identity").font(.headline)
-            TextField("Your name", text: $model.chatOperatorName).textFieldStyle(.roundedBorder)
-            Picker("Color", selection: $model.chatOperatorColor) {
-                ForEach(PointerColor.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            HStack { Spacer(); Button("Done") { editingIdentity = false } }
-        }.padding(20).frame(width: 280)
+        ChatIdentityEditor(model: model) { editingIdentity = false }
     }
 
     private func draftDetail(_ title: String, symbol: String, cancelLabel: String, cancel: @escaping () -> Void) -> some View {
@@ -193,6 +186,97 @@ struct SessionChatView: View {
     }
 }
 
+
+/// Pick a colour by seeing it, as viewers do. The avatar and pointer preview follow every choice.
+/// Arrow keys move between swatches and VoiceOver reads each name. Return or a click outside keeps
+/// the change; Esc puts back what was there when the popover opened.
+private struct ChatIdentityEditor: View {
+    @ObservedObject var model: SessionModel
+    let close: () -> Void
+    @State private var original: (name: String, color: PointerColor)?
+    @FocusState private var swatchesFocused: Bool
+    private let columns = 6
+
+    private var name: String { model.chatOperatorName.isEmpty ? "DigiTech" : model.chatOperatorName }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                avatar(size: 36)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(name).font(.headline).lineLimit(1)
+                    pointerPreview
+                }
+            }.accessibilityElement(children: .ignore)
+                .accessibilityLabel("Preview, \(name), \(model.chatOperatorColor.label)")
+            TextField("Your name", text: $model.chatOperatorName).textFieldStyle(.roundedBorder)
+                .onSubmit(close).accessibilityLabel("Your chat name")
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 8), count: columns), spacing: 8) {
+                ForEach(PointerColor.allCases, id: \.self) { color in swatch(color) }
+            }.focusable().focused($swatchesFocused).focusEffectDisabled(false)
+                .onKeyPress(.leftArrow) { move(-1); return .handled }
+                .onKeyPress(.rightArrow) { move(1); return .handled }
+                .onKeyPress(.upArrow) { move(-columns); return .handled }
+                .onKeyPress(.downArrow) { move(columns); return .handled }
+                .onKeyPress(.return) { close(); return .handled }
+                .accessibilityElement(children: .contain).accessibilityLabel("Colour")
+        }.padding(16).frame(width: 260)
+            .onAppear { original = (model.chatOperatorName, model.chatOperatorColor) }
+            .onEscapeWhileEditing(true, perform: revert)
+    }
+
+    private func avatar(size: CGFloat) -> some View {
+        let color = model.chatOperatorColor
+        return Text(String(name.prefix(1)).uppercased()).font(.system(size: size * 0.45, weight: .semibold))
+            .foregroundStyle(color.darkText ? Color(white: 0.06) : .white)
+            .frame(width: size, height: size)
+            .background(Color(red: color.rgb.red, green: color.rgb.green, blue: color.rgb.blue), in: Circle())
+    }
+
+    private var pointerPreview: some View {
+        let color = model.chatOperatorColor
+        let fill = Color(red: color.rgb.red, green: color.rgb.green, blue: color.rgb.blue)
+        return HStack(spacing: 3) {
+            Image(systemName: "cursorarrow").font(.system(size: 13, weight: .semibold)).foregroundStyle(fill)
+            Text("\(name) pointer").font(.caption2.weight(.semibold))
+                .foregroundStyle(color.darkText ? Color(white: 0.06) : .white)
+                .padding(.horizontal, 6).padding(.vertical, 2).background(fill, in: Capsule())
+        }
+    }
+
+    private func swatch(_ color: PointerColor) -> some View {
+        let selected = color == model.chatOperatorColor
+        return Button { model.chatOperatorColor = color } label: {
+            Circle().fill(Color(red: color.rgb.red, green: color.rgb.green, blue: color.rgb.blue))
+                .frame(width: 24, height: 24)
+                .overlay {
+                    if selected {
+                        Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(color.darkText ? Color(white: 0.06) : .white)
+                    }
+                }
+                .padding(2)
+                .overlay { Circle().strokeBorder(selected ? Color.primary : .clear, lineWidth: 2) }
+                .contentShape(Circle())
+        }.buttonStyle(.plain).focusable(false)
+            .help(color.label).accessibilityLabel(color.label)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func move(_ delta: Int) {
+        let all = PointerColor.allCases
+        guard let index = all.firstIndex(of: model.chatOperatorColor) else { return }
+        let next = index + delta
+        guard all.indices.contains(next) else { return }
+        model.chatOperatorColor = all[next]
+        AccessibilityNotification.Announcement(all[next].label).post()
+    }
+
+    private func revert() {
+        if let original { model.chatOperatorName = original.name; model.chatOperatorColor = original.color }
+        close()
+    }
+}
 
 private struct ChatImageAttachment: View {
     let image: NSImage

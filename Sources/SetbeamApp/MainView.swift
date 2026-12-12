@@ -8,13 +8,14 @@ struct MainView: View {
     @State private var sourcePage = SourcePopoverPage.sources
     @State private var sharingExpanded = false
     @State private var pictureHovered = false
+    @State private var popoverRequestedAt: Date?
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openSettings) private var openSettings
     @StateObject private var windowPresentation = MainWindowPresentation()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum MonitorPopover { case source, sound }
+    private enum MonitorPopover { case source }
     private var inlineSharing: Bool { model.sharingSection != nil && !model.sharingInWindow }
     private var showingSourceRecovery: Bool { (model.setup != nil || model.deniedSourceRequest != nil) && !model.localReady }
 
@@ -50,10 +51,7 @@ struct MainView: View {
         .sheet(item: nativeSheet) { sheet in
             switch sheet {
             case .connection: EmptyView()
-            case .networkSource: NetworkSourceView(model: model)
-            case .incoming: IncomingSetupView(model: model)
             case .join: JoinCodesView(model: model)
-            case .rename: SessionNameView(model: model)
             case .about: AboutView(model: model)
             case .permissions: PermissionsView(model: model)
             }
@@ -69,7 +67,9 @@ struct MainView: View {
         }
         .onChange(of: model.sharingSection) { _, _ in updateSharingPresentation() }
         .onChange(of: model.settingsRequest) { _, _ in openSettings() }
-        .onChange(of: model.sourceDetailsRequest) { _, _ in sourcePage = .details; popover = .source }
+        .onChange(of: model.sourceDetailsRequest) { _, _ in openSourcePopover(.details) }
+        .onChange(of: model.streamAddressRequest) { _, _ in if model.setup != nil { openSourcePopover(.address) } }
+        .onChange(of: model.renameSessionRequest) { _, _ in openSourcePopover(.sources) }
         .onChange(of: popover) { _, item in if item != .source { sourcePage = .sources } }
         .onChange(of: model.sharingFocusRequest) { _, _ in updateSharingPresentation() }
         .onChange(of: model.sharingInWindow) { _, _ in updateSharingPresentation() }
@@ -109,10 +109,7 @@ struct MainView: View {
                 }.foregroundStyle(.secondary)
                 Divider().frame(height: 16).padding(.horizontal, 4)
             }
-            ChromeIconButton("Sound on this Mac", symbol: model.localMuted ? "speaker.slash" : "speaker.wave.2") {
-                togglePopover(.sound)
-            }.disabled(model.preview == nil).foregroundStyle(.secondary)
-                .popover(isPresented: presentation(.sound), arrowEdge: .bottom) { MonitorSoundPopover(model: model) }
+            LocalSoundButton(model: model)
             ChromeIconButton(model.pipVisible ? "Hide floating preview" : "Show floating preview",
                              symbol: model.pipVisible ? "pip.exit" : "pip.enter") { model.togglePiP() }
                 .disabled(model.preview == nil).foregroundStyle(.secondary)
@@ -140,7 +137,7 @@ struct MainView: View {
         }.buttonStyle(ChromeButtonStyle()).help(model.setup == nil ? "Choose a source" : "\(model.sourceLabel) · Source and session settings")
             .accessibilityLabel(model.setup == nil ? "Choose source" : "Source and session. \(model.sourceLabel)")
             .popover(isPresented: presentation(.source), arrowEdge: .bottom) {
-                MonitorSourcePopover(model: model, page: $sourcePage, show: showSheet) { popover = nil }
+                MonitorSourcePopover(model: model, page: $sourcePage) { popover = nil }
             }
     }
 
@@ -204,8 +201,12 @@ struct MainView: View {
             if !showingSourceRecovery {
                 if let request = model.deniedSourceRequest {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(request.instructions)
-                        SourcePermissionActions(model: model).buttonStyle(.link)
+                        if request.permission == .screenRecording {
+                            SourcePermissionActions(model: model)
+                        } else {
+                            Text(request.instructions)
+                            SourcePermissionActions(model: model).buttonStyle(.link)
+                        }
                     }.font(.caption).padding(8).frame(maxWidth: .infinity, alignment: .leading)
                         .background(.quaternary.opacity(0.60), in: RoundedRectangle(cornerRadius: 8))
                 } else if let message = model.error {
@@ -233,11 +234,17 @@ struct MainView: View {
 
     private func presentation(_ item: MonitorPopover) -> Binding<Bool> {
         Binding(get: { popover == item }, set: { visible in
+            // A closing popover can report late; it must not cancel a reopen the app just requested.
+            if !visible, let requested = popoverRequestedAt, Date().timeIntervalSince(requested) < 0.5 { return }
             if visible { popover = item } else if popover == item { popover = nil }
         })
     }
+    private func openSourcePopover(_ page: SourcePopoverPage) {
+        popoverRequestedAt = Date()
+        sourcePage = page
+        popover = .source
+    }
     private func togglePopover(_ item: MonitorPopover) { popover = popover == item ? nil : item }
-    private func showSheet(_ sheet: AppSheet) { popover = nil; model.present(sheet) }
     private func updateSharingPresentation() {
         popover = nil
         model.sharingCanDock = windowPresentation.canEmbedSharing && model.sheet == nil
@@ -337,6 +344,37 @@ private final class MainWindowPresentation: ObservableObject {
         }
         // Apply after SwiftUI updates the content's minimum width for the new layout.
         DispatchQueue.main.async { [weak window] in window?.setFrame(frame, display: true, animate: animate) }
+    }
+}
+
+/// One click mutes or unmutes this Mac, like the menu bar speaker. The icon shows the result; the
+/// tooltip and right-click menu carry the input detail. Viewers are never affected.
+struct LocalSoundButton: View {
+    @ObservedObject var model: SessionModel
+
+    private var noTrack: Bool { model.state.sourceAvailable && !model.sourceHasAudio }
+    private var symbol: String { model.localMuted ? "speaker.slash" : noTrack ? "speaker" : "speaker.wave.2" }
+    private var input: String {
+        !model.state.sourceAvailable ? "waiting" : model.sourceHasAudio ? "audio track received" : "no sound in this source"
+    }
+    private var value: String {
+        model.localMuted ? "Muted on this Mac" : noTrack ? "On. No sound in this source" : "On"
+    }
+
+    var body: some View {
+        ChromeIconButton("Sound on this Mac", symbol: symbol,
+                         hint: "Local sound \(model.localMuted ? "off" : "on") · Input: \(input) · Viewers aren't affected",
+                         value: value) { model.toggleLocalSound() }
+            .disabled(model.preview == nil).foregroundStyle(.secondary)
+            .accessibilityHint("Mutes or unmutes this Mac only. Viewers aren't affected.")
+            .contextMenu {
+                Section("Sound on this Mac") {
+                    Text("Input: \(input)")
+                    Text("Viewers aren't affected")
+                }
+                Button(model.localMuted ? "Unmute This Mac" : "Mute This Mac") { model.toggleLocalSound() }
+                    .disabled(model.preview == nil)
+            }
     }
 }
 

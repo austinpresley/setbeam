@@ -209,7 +209,7 @@ struct NetworkSettingsView: View {
                 }
                 NetworkList { address }
             }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
-        }.disabled(model.busy)
+        }.frame(minHeight: 520).disabled(model.busy)
             .confirmationDialog("Change viewing network and stop sharing?", isPresented: Binding(
                 get: { pendingNetwork != nil }, set: { if !$0 { pendingNetwork = nil } }), titleVisibility: .visible) {
                 Button("Stop Sharing and Change Network", role: .destructive) {
@@ -260,71 +260,87 @@ struct NetworkSettingsView: View {
 
     private var hostLabel: String { LocalAddressName.host(model.localAddress.activeLabel ?? model.localAddressLabel) }
 
+    /// One editable name, then a labeled switch for each job it can do. The typed address shows its
+    /// Ask first requirement before the switch is flipped.
     @ViewBuilder private var address: some View {
         let enabled = model.canInviteOtherDevices
-        HStack(spacing: 12) {
-            RowIcon(symbol: "globe", tint: nil)
-            if model.localAddressEnabled && enabled {
-                HStack(spacing: 2) {
-                    TextField("Local address name", text: Binding(get: { addressDraft ?? model.localAddressLabel }, set: { addressDraft = $0 }))
-                        .textFieldStyle(.plain).font(.system(.body, design: .monospaced)).fixedSize()
-                        .accessibilityLabel("Local address name").onSubmit(applyAddress)
-                    Text(".local").font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
-                }
-                if addressDraft != nil && addressDraft != model.localAddressLabel {
-                    Button(action: applyAddress) { Image(systemName: "checkmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(SetbeamChrome.blue).disabled(localProblem != nil)
-                        .help(model.state.sharing ? "Rename. Viewers using the previous name need the new link." : "Rename")
-                        .accessibilityLabel("Apply Address")
-                }
-            } else {
-                Text(hostLabel).font(.system(.body, design: .monospaced)).foregroundStyle(enabled ? .primary : .secondary)
-            }
-            Spacer(minLength: 8)
-            if model.localAddressStatus.attention && model.localAddressEnabled {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).help(model.localAddressStatus.text)
-            }
-            InfoMark(enabled ? "Viewers on this network can open \(hostLabel) in place of the IP address. The full viewing link keeps its private code. QR codes use the IP address for devices that cannot open .local names. \(model.localAddressStatus.text)"
-                             : "Address joining is unavailable on This Mac only. Choose a viewing network above.")
-            Toggle("Offer a local address", isOn: Binding(get: { model.localAddressEnabled },
-                    set: { model.setLocalAddress(enabled: $0, label: model.localAddressLabel) }))
-                .labelsHidden().toggleStyle(.switch).tint(SetbeamChrome.green).disabled(!enabled)
-        }.frame(minHeight: 44).padding(.horizontal, 12)
-        if let localProblem {
-            Text(localProblem.message).font(.caption).foregroundStyle(.orange).padding(.horizontal, 12).padding(.bottom, 8)
-        }
-        if enabled && model.localAddressEnabled {
-            Divider()
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 12) {
-                RowIcon(symbol: "keyboard", tint: nil)
-                Text(hostLabel).font(.system(.body, design: .monospaced))
-                Image(systemName: "hand.raised").foregroundStyle(.secondary).help("Viewers ask; you admit each one")
-                Spacer(minLength: 8)
-                if model.shortAddressEnabled && model.viewerApproval && model.shortAddressStatus.attention {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).help(model.shortAddressStatus.text)
+                RowIcon(symbol: "globe", tint: nil)
+                if enabled {
+                    HStack(spacing: 2) {
+                        TextField("Local address name", text: Binding(get: { addressDraft ?? model.localAddressLabel }, set: { addressDraft = $0 }))
+                            .textFieldStyle(.plain).font(.system(.body, design: .monospaced)).fixedSize()
+                            .accessibilityLabel("Local address name").onSubmit(applyAddress)
+                        Text(".local").font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+                    }
+                    if addressDraft != nil && addressDraft != model.localAddressLabel {
+                        Button(action: applyAddress) { Image(systemName: "checkmark.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(SetbeamChrome.blue).disabled(localProblem != nil)
+                            .help(model.state.sharing ? "Rename. Viewers using the previous name need the new link." : "Rename")
+                            .accessibilityLabel("Apply Address")
+                    }
+                } else {
+                    Text(hostLabel).font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
                 }
-                InfoMark(shortAddressDetail)
-                Toggle("Let viewers ask from the short address", isOn: Binding(get: { model.shortAddressEnabled },
-                        set: { model.setShortAddress(enabled: $0) }))
-                    .labelsHidden().toggleStyle(.switch).tint(SetbeamChrome.green)
-                    .disabled(!model.viewerApproval && !model.shortAddressEnabled)
-            }.frame(minHeight: 44).padding(.horizontal, 12)
-            if model.shortAddressRequirement == .viewerApproval {
-                ShortAddressSetupAction(model: model, requirement: .viewerApproval)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 52).padding(.trailing, 12).padding(.bottom, 12)
+                Spacer(minLength: 8)
+                if model.localAddressStatus.attention && model.localAddressEnabled {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).help(model.localAddressStatus.text)
+                        .accessibilityLabel(model.localAddressStatus.text)
+                }
+            }
+            Text(enabled ? "A name on this network that replaces the IP address. It exists only while sharing."
+                 : "Unavailable on This Mac only. Choose a viewing network above.")
+                .font(.caption).foregroundStyle(.secondary).padding(.leading, 40).fixedSize(horizontal: false, vertical: true)
+            if let localProblem {
+                Text(localProblem.message).font(.caption).foregroundStyle(.orange).padding(.leading, 40)
+            }
+        }.padding(.horizontal, 12).padding(.vertical, 10)
+        Divider()
+        switchRow("Use in viewing links", detail: "Links and codes keep their private code",
+                  help: "Viewers on this network can open \(hostLabel) in place of the IP address. QR codes keep the IP address for devices that cannot open .local names.",
+                  isOn: Binding(get: { model.localAddressEnabled }, set: { model.setLocalAddress(enabled: $0, label: model.localAddressLabel) }))
+            .disabled(!enabled)
+        Divider()
+        VStack(alignment: .leading, spacing: 6) {
+            switchRow("Let viewers type it", detail: typedDetail,
+                      help: "Viewers type \(hostLabel.unbrokenHyphens) to ask to join. You admit every request. It never reveals the viewing code.",
+                      isOn: Binding(get: { model.shortAddressEnabled }, set: { model.setShortAddress(enabled: $0) }))
+                .disabled(!enabled || (!model.viewerApproval && !model.shortAddressEnabled))
+            if enabled && !model.viewerApproval {
+                HStack(spacing: 8) {
+                    Label("Needs Ask first", systemImage: "hand.raised").font(.caption).foregroundStyle(SetbeamChrome.amberText)
+                    Button("Turn On Ask First") { model.setViewerApproval(true) }.controlSize(.small)
+                        .disabled(!model.canChangeViewerApproval)
+                        .help("Every new viewer will need your approval")
+                }.padding(.leading, 52).padding(.bottom, 10)
+            } else if enabled && model.shortAddressEnabled && model.viewerApproval && model.shortAddressStatus.attention {
+                Label(model.shortAddressStatus.text.unbrokenHyphens, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 52).padding(.trailing, 12).padding(.bottom, 10)
             }
         }
     }
 
-    private var shortAddressDetail: String {
-        let saved = model.shortAddressEnabled ? " Your saved choice is kept." : ""
-        if !model.viewerApproval { return "Viewers can type the short address to ask to join when Ask first is on." + saved }
-        return "Viewers on this network can type \(hostLabel.unbrokenHyphens) while you share. You admit every request."
+    private var typedDetail: String {
+        if model.shortAddressEnabled && !model.localAddressEnabled { return "Waits for the name in viewing links" }
+        return "Opens an ask-to-join page"
     }
+
+    private func switchRow(_ title: String, detail: String, help: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+        }.toggleStyle(.switch).tint(SetbeamChrome.green)
+            .padding(.leading, 52).padding(.trailing, 12).frame(minHeight: 48)
+            .help(help).accessibilityHint(help)
+    }
+
     private func applyAddress() {
         guard let addressDraft, localProblem == nil else { return }
-        model.setLocalAddress(enabled: true, label: addressDraft)
+        model.setLocalAddress(enabled: model.localAddressEnabled, label: addressDraft)
         self.addressDraft = nil
     }
 }

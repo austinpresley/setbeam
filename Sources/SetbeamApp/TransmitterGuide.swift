@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SetbeamCore
 
@@ -16,6 +17,15 @@ enum TransmitterModel: String, CaseIterable, Identifiable {
     var physicallyTested: Bool { self == .cineViewMaster4K }
     var route: String { physicallyTested ? "Direct Wi-Fi" : "Direct Wi-Fi RTSP" }
     var evidenceLabel: String { physicallyTested ? "Firmware 3.30 tested" : "Hardware test pending" }
+}
+
+/// The two ways a CineView Master 4K reaches Setbeam. Each keeps its own recorded evidence.
+enum TransmitterRoute: String, CaseIterable, Identifiable {
+    case direct, see
+    var id: String { rawValue }
+    var title: String { self == .direct ? "Direct" : "Accsoon SEE" }
+    var physicallyTested: Bool { self == .direct }
+    var evidenceLabel: String { physicallyTested ? "Tested" : "Untested" }
 }
 
 /// One model card in Choose a source. Choosing it opens that model's guided connection.
@@ -80,12 +90,19 @@ private struct TransmitterCardStyle: ButtonStyle {
 }
 
 /// Guided connection for one transmitter model, shown inside Choose a source so discovery keeps running.
+/// The CineView guide switches between the tested direct route and the untested Accsoon SEE route in place.
 struct TransmitterGuideView: View {
     @ObservedObject var model: SessionModel
     @ObservedObject var browser: SourceBrowser
     let transmitter: TransmitterModel
     let back: () -> Void
+    @State private var route: TransmitterRoute
     @AccessibilityFocusState private var guideHeadingFocused: Bool
+
+    init(model: SessionModel, browser: SourceBrowser, transmitter: TransmitterModel, route: TransmitterRoute = .direct, back: @escaping () -> Void) {
+        self.model = model; self.browser = browser; self.transmitter = transmitter; self.back = back
+        _route = State(initialValue: transmitter == .cineViewMaster4K ? route : .direct)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -96,9 +113,47 @@ struct TransmitterGuideView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(transmitter.brand) \(transmitter.name)").font(.title3.weight(.semibold))
                         .accessibilityAddTraits(.isHeader).accessibilityFocused($guideHeadingFocused)
-                    Text("\(transmitter.route). \(transmitter.evidence)").font(.caption).foregroundStyle(.secondary)
+                    Text(route == .see ? "Accsoon SEE app on an iPhone or iPad, then RTMP to this Mac. Not tested with hardware."
+                         : "\(transmitter.route). \(transmitter.evidence)").font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            if transmitter == .cineViewMaster4K { routeSwitch }
+            if route == .see {
+                SEERouteSteps(model: model)
+            } else {
+                directRoute
+            }
+        }.task { guideHeadingFocused = true }
+    }
+
+    /// Two segments, each carrying its own evidence mark, so the tested route never lends its mark to the other.
+    private var routeSwitch: some View {
+        HStack(spacing: 2) {
+            ForEach(TransmitterRoute.allCases) { item in
+                let selected = item == route
+                Button { route = item } label: {
+                    HStack(spacing: 6) {
+                        Text(item.title).font(.callout.weight(.medium))
+                        Label(item.evidenceLabel, systemImage: item.physicallyTested ? "checkmark.shield" : "flask")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(item.physicallyTested ? SetbeamChrome.blueText : SetbeamChrome.amberText)
+                    }.frame(maxWidth: .infinity, minHeight: 30)
+                        .foregroundStyle(selected ? .primary : .secondary)
+                        .background(selected ? SetbeamChrome.raised : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }.buttonStyle(ChromeButtonStyle())
+                    .help(item.physicallyTested ? "Direct Wi-Fi. \(transmitter.evidence)" : "Accsoon SEE route. Not tested with CineView hardware.")
+                    .accessibilityLabel("\(item.title) route, \(item.physicallyTested ? "physically tested" : "not tested with hardware")")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }.padding(2).background(SetbeamChrome.segment, in: RoundedRectangle(cornerRadius: 9))
+            .frame(maxWidth: 420)
+            .accessibilityElement(children: .contain).accessibilityLabel("Connection route")
+    }
+
+    private var directRoute: some View {
+        VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 12) {
                 step(1, "Connect the source", transmitter == .cineViewMaster4K
                      ? "Connect a computer display or camera to the transmitter's HDMI or SDI input, then power it on."
@@ -115,17 +170,11 @@ struct TransmitterGuideView: View {
                 Text("On this Mac's Wi-Fi").font(.headline)
                 if transmitter == .cineViewMaster4K { cineViewDevices } else { pyroHDevices }
             }
-            if transmitter == .cineViewMaster4K {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Other route").font(.headline)
-                    GuideRow(title: "Connect through Accsoon SEE", detail: "Send the picture from the SEE app to Setbeam. Not tested with hardware.",
-                             symbol: "arrow.down.to.line") { model.prepareAccsoon() }
-                }
-            } else {
-                Text("Setbeam reads the stream the Pyro H transmitter offers on its own Wi-Fi. Use Enter Stream Address in Choose a source for another address.")
+            if transmitter != .cineViewMaster4K {
+                Text("Setbeam reads the stream the Pyro H transmitter offers on its own Wi-Fi. Use Stream address in Choose a source for another address.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-        }.task { guideHeadingFocused = true }
+        }
     }
 
     @ViewBuilder private var cineViewDevices: some View {
@@ -188,6 +237,128 @@ struct TransmitterGuideView: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }.accessibilityElement(children: .combine)
+    }
+}
+
+/// The Accsoon SEE route as three steps in the same guide. The Wi-Fi step stays ticked once this Mac
+/// is on the transmitter's network, the server and hidden key sit beside the step that uses them,
+/// and the guide closes itself once this Mac confirms a picture.
+private struct SEERouteSteps: View {
+    @ObservedObject var model: SessionModel
+    @State private var copied: String?
+    @State private var confirmed = false
+
+    private var receiving: Bool { model.setup?.kind == .incoming && model.state.monitoring }
+    private var wifiName: String? {
+        if let name = model.transmitterWiFiName, name.lowercased().hasPrefix("accsoon") { return name }
+        return model.wirelessDevices.first(where: \.recognized)?.wifiName
+    }
+    /// Evidence that this Mac is on the transmitter's Wi-Fi: its name, or a recognized transmitter on it.
+    private var wifiJoined: Bool { wifiName != nil || model.isOnSourceWiFi == true }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            stepRow(1, done: wifiJoined, title: "Join the transmitter's Wi-Fi",
+                    detail: wifiJoined ? (wifiName ?? "Joined") : "The 5 GHz network on its display, usually Accsoon_ and four characters") {
+                if !wifiJoined {
+                    Button("Open Wi-Fi Settings") { model.openWiFiSettings() }.controlSize(.small)
+                }
+            }
+            stepRow(2, done: model.localReady && receiving, title: "Open the picture in SEE", detail: "Choose CineView Master 4K and start monitoring") { EmptyView() }
+            stepRow(3, done: model.localReady && receiving, title: "Push Stream › RTMP", detail: receiving ? "Paste these into SEE, then start streaming" : "Setbeam makes a private server and key for SEE") {
+                EmptyView()
+            }
+            Group {
+                if receiving && !model.incomingServer.isEmpty { destination }
+                else { start }
+            }.padding(.leading, 36)
+            status.padding(.leading, 36)
+        }
+        .onChange(of: model.localReady) { _, ready in
+            guard ready, receiving, !confirmed else { return }
+            confirmed = true
+            AccessibilityNotification.Announcement("Picture confirmed. Closing the guide.").post()
+            Task { try? await Task.sleep(nanoseconds: 1_200_000_000); if model.sheet == .connection && receiving && model.localReady { model.sheet = nil } }
+        }
+        .task {
+            // Choosing the SEE route is the request to receive from SEE. While sharing, switching asks first below.
+            if !receiving && !model.state.sharing && !model.busy { model.prepareAccsoon(keepChooser: true) }
+        }
+    }
+
+    @ViewBuilder private var start: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button("Receive from SEE") { model.prepareAccsoon(keepChooser: true) }.disabled(model.busy)
+            if model.state.sharing {
+                Label("Viewers stay on Hold until you resume", systemImage: "pause.circle.fill")
+                    .font(.caption).foregroundStyle(SetbeamChrome.amberText)
+            }
+            if let error = model.error, model.setup?.kind == .incoming {
+                Text(error).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var destination: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(model.incomingServer).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                    .textSelection(.enabled)
+                Text("Server").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                copyButton("Copy server", key: "server", value: model.incomingServer)
+            }
+            HStack(spacing: 8) {
+                Text(String(repeating: "•", count: 12)).font(.system(.callout, design: .monospaced)).foregroundStyle(.secondary)
+                    .accessibilityLabel("Private stream key, hidden")
+                Text("Key").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                copyButton("Copy stream key", key: "key", value: model.incomingStreamKey)
+            }
+            if IncomingDestination.isLocalOnly(model.incomingServer) {
+                Text("Works on this Mac only until it joins the transmitter's network.").font(.caption).foregroundStyle(.secondary)
+            }
+        }.padding(10).background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder private var status: some View {
+        if confirmed || (receiving && model.localReady) {
+            Label("Picture confirmed", systemImage: "checkmark.circle.fill").foregroundStyle(SetbeamChrome.greenText).font(.callout)
+        } else if receiving {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Waiting for picture…").font(.callout).foregroundStyle(.secondary)
+            }.accessibilityElement(children: .combine)
+        }
+    }
+
+    private func copyButton(_ title: String, key: String, value: String) -> some View {
+        Button {
+            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(value, forType: .string)
+            copied = key
+            Task { try? await Task.sleep(nanoseconds: 2_000_000_000); if copied == key { copied = nil } }
+        } label: {
+            Image(systemName: copied == key ? "checkmark" : "doc.on.doc").frame(width: 18)
+        }.help(copied == key ? "Copied" : title).accessibilityLabel(copied == key ? "Copied" : title)
+            .disabled(value.isEmpty)
+    }
+
+    private func stepRow<Trailing: View>(_ number: Int, done: Bool, title: String, detail: String,
+                                         @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                Circle().fill(done ? SetbeamChrome.green.opacity(0.18) : Color.primary.opacity(0.07))
+                if done { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(SetbeamChrome.greenText) }
+                else { Text("\(number)").font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(.secondary) }
+            }.frame(width: 24, height: 24).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.callout.weight(.medium))
+                Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.accessibilityElement(children: .combine)
+                .accessibilityLabel("Step \(number), \(title). \(detail)").accessibilityValue(done ? "Done" : "")
+            Spacer(minLength: 8)
+            trailing()
+        }
     }
 }
 

@@ -61,13 +61,13 @@ private struct SetbeamCommands: Commands {
                 Button("Return to Previous Source: \(previous)") { model.returnToPreviousSource() }.disabled(model.busy)
             }
             Divider()
-            Button("Rename Session…") { show(.rename) }
+            Button("Rename Session…") { main(); model.renameSession() }
         }
         CommandMenu("Monitor") {
             Button(model.pipVisible ? "Hide Floating Preview" : "Show Floating Preview") { model.togglePiP() }
                 .keyboardShortcut("p", modifiers: [.command, .shift]).disabled(model.preview == nil)
             Button("Focus Floating Preview") { model.focusFloatingPreview() }.disabled(model.preview == nil)
-            Button("Save Frame") { model.saveFrame() }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(!model.localReady)
+            Button("Save Local Frame…") { model.saveFrame() }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(!model.localReady)
             Button(model.localMuted ? "Unmute This Mac" : "Mute This Mac") { model.toggleLocalSound() }.disabled(model.preview == nil)
             Toggle("Show Viewer Pointers on This Mac", isOn: Binding(get: { model.pointersOnThisMac }, set: { model.setPointersOnThisMac($0) }))
                 .disabled(!model.sharedPointers)

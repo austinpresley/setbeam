@@ -60,24 +60,43 @@ struct KeyboardSettingsView: View {
     }
 }
 
+/// The two things people come here to do, one row each, with the privacy line beside the log it describes.
+/// Hardware test scope lives on the wireless cards, where it affects the choice of source.
 struct DiagnosticsView: View {
     @ObservedObject var model: SessionModel
     var inSettings = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Diagnostics").font(.title2.weight(.semibold))
-            Text("Connection, recovery, and sharing events help explain a problem with this session.")
-                .foregroundStyle(.secondary)
-            Button(model.diagnosticCopied ? "Diagnostics Copied" : "Copy Diagnostics") { model.diagnostics() }
-            Button("Show Session Log") { model.revealSessionLog() }
-            Text("Logs leave out stream addresses, passwords, keys, and viewing links.")
-                .font(.caption).foregroundStyle(.secondary)
-            Text("Device detection does not establish transmitter compatibility. Physical connection tests are recorded separately.")
-                .font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(spacing: 0) {
+                row(symbol: "doc.on.clipboard", title: "Copy Diagnostics", detail: "Connection and sharing status") {
+                    Button { model.diagnostics() } label: {
+                        Label(model.diagnosticCopied ? "Copied" : "Copy", systemImage: model.diagnosticCopied ? "checkmark" : "doc.on.doc")
+                    }.accessibilityLabel(model.diagnosticCopied ? "Diagnostics copied" : "Copy diagnostics")
+                }
+                Divider().padding(.leading, 52)
+                row(symbol: "doc.text.magnifyingglass", title: "Session Log", detail: "No addresses, passwords, keys or links") {
+                    Button("Show in Finder") { model.revealSessionLog() }.accessibilityLabel("Show session log in Finder")
+                }
+            }.background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)) }
             if !inSettings {
                 HStack { Spacer(); Button("Done") { model.sheet = nil }.keyboardShortcut(.defaultAction) }
             }
         }.padding(24).frame(width: inSettings ? nil : 480, alignment: .leading)
+    }
+
+    private func row<Action: View>(symbol: String, title: String, detail: String, @ViewBuilder action: () -> Action) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 28, height: 28).background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }.accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            action()
+        }.padding(.horizontal, 12).frame(minHeight: 52)
     }
 }
 

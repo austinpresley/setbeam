@@ -13,6 +13,7 @@ struct ConnectionView: View {
     @State private var category: SourceCategory
     @State private var query = ""
     @State private var guide: TransmitterModel?
+    @State private var guideRoute: TransmitterRoute = .direct
     @State private var contentHeight: CGFloat = 0
     @FocusState private var searchFocused: Bool
     @FocusState private var categoryKeyboardFocus: SourceCategory?
@@ -23,6 +24,11 @@ struct ConnectionView: View {
         self.model = model; self.width = width; self.availableHeight = availableHeight
         browser = model.sourceBrowser
         _category = State(initialValue: model.sourceCategory ?? SourceCategory.initial(for: model.setup ?? model.provenSetup))
+        if let route = model.wirelessGuideRequest {
+            _category = State(initialValue: .wireless)
+            _guide = State(initialValue: .cineViewMaster4K)
+            _guideRoute = State(initialValue: route)
+        }
         let bundles = model.windowListBundle.map { Set($0.split(separator: ",").map(String.init)) }
         _windowPreviews = StateObject(wrappedValue: bundles == nil ? WindowSourcePreviews() : WindowSourcePreviews(list: {
             try await MacWindow.shareable().filter { bundles?.contains($0.window.bundleIdentifier ?? "") == true }.map { ($0.window, $0.handle) }
@@ -52,6 +58,7 @@ struct ConnectionView: View {
         .background(SetbeamChrome.raised)
         .accessibilityElement(children: .contain).accessibilityLabel("Choose a source")
         .task {
+            model.wirelessGuideRequest = nil
             categoryKeyboardFocus = category
             categoryAccessibilityFocus = category
             model.refreshCaptureDevices()
@@ -74,7 +81,7 @@ struct ConnectionView: View {
             }
         }
         .onChange(of: category) { _, value in
-            guide = nil; query = ""; searchFocused = false; contentHeight = 0
+            guide = nil; guideRoute = .direct; query = ""; searchFocused = false; contentHeight = 0
             if value != .wireless { browser.stop(); model.stopWirelessScan() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in model.refreshCaptureDevices() }
@@ -187,7 +194,7 @@ struct ConnectionView: View {
         } else if !windowPreviews.loaded {
             Label("Looking for windows…", systemImage: "macwindow").foregroundStyle(.secondary)
         } else if windowPreviews.listFailed {
-            emptyState("Unable to list windows", detail: "Check Screen Recording access in Privacy & Security, then reopen Choose a source.", symbol: "exclamationmark.triangle")
+            emptyState("Unable to list windows", detail: "Check Screen Recording in System Settings › Privacy & Security, then reopen Choose a source.", symbol: "exclamationmark.triangle")
         } else if windowPreviews.windows.isEmpty {
             emptyState("No application windows found", detail: "Open and show the window you want to share. Minimized windows and hidden applications do not appear here.", symbol: "macwindow")
         } else {
@@ -214,19 +221,16 @@ struct ConnectionView: View {
         }
     }
 
+    /// The same Screen Recording row as Settings and the monitor.
     private var screenPermission: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Allow Screen Recording", systemImage: "lock.display").font(.headline)
-            Text("Setbeam needs access to capture the display or window you choose and show its preview.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Button("Allow Screen Recording…") { displayPreviews.enable() }
-        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        ScreenRecordingStatusRow(access: model.screenAccess)
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
     }
 
     @ViewBuilder private var wirelessSection: some View {
         if let guide {
-            TransmitterGuideView(model: model, browser: browser, transmitter: guide) {
+            TransmitterGuideView(model: model, browser: browser, transmitter: guide, route: guideRoute) {
                 self.guide = nil
                 transmitterAccessibilityFocus = guide
             }
@@ -235,7 +239,7 @@ struct ConnectionView: View {
                 ForEach(TransmitterModel.allCases) { transmitter in
                     let status = transmitterStatus(transmitter)
                     let selected = transmitter == .cineViewMaster4K ? model.setup?.kind == .accsoon : model.setup?.networkProfile == .pyroH
-                    TransmitterCard(transmitter: transmitter, status: status.text, found: status.found, selected: selected) { guide = transmitter }
+                    TransmitterCard(transmitter: transmitter, status: status.text, found: status.found, selected: selected) { guideRoute = model.setup?.kind == .incoming && transmitter == .cineViewMaster4K ? .see : .direct; guide = transmitter }
                         .accessibilityFocused($transmitterAccessibilityFocus, equals: transmitter)
                 }
                 Button { model.openNetworkSource() } label: {

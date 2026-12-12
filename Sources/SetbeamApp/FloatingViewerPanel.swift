@@ -76,31 +76,41 @@ import SetbeamCore
     override var needsPanelToBecomeKey: Bool { false }
 }
 
+/// The same compact identity as People: colour, session, route and device, with the same ✓ and ✕.
+/// The unverified-name note sits behind ⓘ. The panel never takes keyboard focus from the working app.
 private struct FloatingViewerList: View {
     @ObservedObject var model: SessionModel
     let dismiss: () -> Void
     let measured: (CGFloat) -> Void
 
+    private var playing: Int { model.admittedViewers.filter(\.playing).count }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 10) {
                 Text("Viewers").font(.headline)
+                Image(systemName: "info.circle").foregroundStyle(.secondary)
+                    .help("Names are chosen by viewers and are not verified.")
+                    .accessibilityLabel("Names are chosen by viewers and are not verified.")
                 Spacer()
-                Button(action: dismiss) { Image(systemName: "xmark").frame(width: 24, height: 24) }
+                if !model.pendingViewers.isEmpty {
+                    count(model.pendingViewers.count, symbol: "hand.raised.fill", tint: SetbeamChrome.amberText, name: "waiting to join")
+                }
+                count(model.admittedViewers.count, symbol: "person.2.fill", tint: .secondary, name: "joined")
+                count(playing, symbol: "play.fill", tint: SetbeamChrome.greenText, name: "playing")
+                Button(action: dismiss) { Image(systemName: "xmark").frame(width: 24, height: 24).contentShape(Rectangle()) }
                     .buttonStyle(.plain).help("Close viewer actions").accessibilityLabel("Close viewer actions")
-            }.padding(.horizontal, 16).padding(.top, 12)
+            }.padding(.horizontal, 14).padding(.top, 12)
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if !model.pendingViewers.isEmpty {
-                        Text("\(model.pendingViewers.count) asking to join").font(.headline)
-                        ForEach(model.pendingViewers) { viewer in row(viewer, pending: true) }
-                        Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(model.pendingViewers) { viewer in
+                        ViewerRequestRow(model: model, viewer: viewer, answered: {
+                            if model.pendingViewers.isEmpty { dismiss() }
+                        })
                     }
-                    Text("\(model.admittedViewers.count) joined").font(.headline)
-                    ForEach(model.admittedViewers) { viewer in row(viewer, pending: false) }
-                    Text("Names are chosen by viewers and are not verified.").font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }.padding(16)
+                    if !model.pendingViewers.isEmpty && !model.admittedViewers.isEmpty { Divider().padding(.vertical, 4) }
+                    ForEach(model.admittedViewers) { viewer in admittedRow(viewer) }
+                }.padding(12)
                     .background(GeometryReader { geometry in Color.clear.preference(key: ViewerContentHeight.self, value: geometry.size.height) })
             }
         }.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -108,23 +118,34 @@ private struct FloatingViewerList: View {
             .onPreferenceChange(ViewerContentHeight.self, perform: measured)
             .accessibilityElement(children: .contain).accessibilityLabel("Floating preview viewer actions")
     }
-    private func row(_ viewer: ViewerActivity, pending: Bool) -> some View {
+
+    private func count(_ value: Int, symbol: String, tint: Color, name: String) -> some View {
+        Label("\(value)", systemImage: symbol).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(tint)
+            .help("\(value) \(name)").accessibilityLabel("\(value) \(name)")
+    }
+
+    private func admittedRow(_ viewer: ViewerActivity) -> some View {
         let reference = JoinRequest(viewer, link: model.viewingLink)
+        let status = ViewerStatus(viewer: viewer, holding: model.audiencePresentation.confirmedHold)
         return HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(viewer.displayName).lineLimit(1).help(viewer.displayName)
-                Text("Session \(viewer.number)").font(.caption).foregroundStyle(.secondary)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            if pending {
-                Button("Admit") { if model.answer(reference, admit: true), model.pendingViewers.isEmpty { dismiss() } }.buttonStyle(CardButtonStyle(prominent: true))
-                    .accessibilityLabel("Admit \(viewer.displayName), session \(viewer.number)")
-                Button("Decline") { if model.answer(reference, admit: false), model.pendingViewers.isEmpty { dismiss() } }.buttonStyle(CardButtonStyle(prominent: false))
-                    .accessibilityLabel("Decline \(viewer.displayName), session \(viewer.number)")
-            } else if model.viewerApproval {
-                Button("Remove") { model.removeViewer(reference) }.buttonStyle(CardButtonStyle(prominent: false))
+            ViewerAvatar(viewer: viewer, holding: model.audiencePresentation.confirmedHold, size: 24)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(viewer.displayName) #\(viewer.number)").font(.callout.weight(.medium)).lineLimit(1)
+                Text(viewer.playing ? "Playing" : status.title).font(.caption).foregroundStyle(status.tint).lineLimit(1)
+            }.accessibilityElement(children: .combine)
+                .accessibilityLabel("\(viewer.displayName), session \(viewer.number), \(status.title)")
+            Spacer(minLength: 0)
+            ViewerDeviceIcon(viewer: viewer)
+            // Remove exists only with Ask first on, as in People.
+            if model.viewerApproval {
+                Button { _ = model.removeViewer(reference) } label: {
+                    Image(systemName: "minus.circle").font(.system(size: 14)).foregroundStyle(SetbeamChrome.red)
+                        .frame(width: 28, height: 28).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .help("Remove \(viewer.displayName), session \(viewer.number). Other viewers continue.")
                     .accessibilityLabel("Remove \(viewer.displayName), session \(viewer.number)")
             }
-        }
+        }.padding(.horizontal, 8).frame(minHeight: 40)
     }
 }
 

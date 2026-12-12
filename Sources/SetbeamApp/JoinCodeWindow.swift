@@ -31,68 +31,10 @@ private struct FloatingJoinCodes: View {
     @ObservedObject var model: SessionModel
     var setFloating: (Bool) -> Void
     @State private var floating = false
-    @State private var selection = "Both"
-    @State private var problem: String?
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Picker("Codes", selection: $selection) {
-                    Text("Both").tag("Both"); Text("Feed").tag("Feed"); Text("Wi-Fi").tag("Wi-Fi")
-                }.labelsHidden().frame(maxWidth: 240)
-                Spacer()
-                Toggle("Keep on Top", isOn: $floating).toggleStyle(.checkbox).onChange(of: floating) { _, value in setFloating(value) }
-            }.padding(16)
-            Divider()
-            GeometryReader { geometry in
-                ScrollView {
-                    let stacked = selection == "Both" && !model.wifiSSID.isEmpty && geometry.size.width < 520
-                    let heightLimit = max(128, floor((geometry.size.height - 112) / 4) * 4)
-                    let codeSize = max(128, min(320, heightLimit, floor((geometry.size.width - 72) / (selection == "Both" && !model.wifiSSID.isEmpty && !stacked ? 8 : 4)) * 4))
-                    if selection == "Both" {
-                        InvitationCodesView(model: model, codeSize: codeSize, presentation: true, vertical: geometry.size.width < 520)
-                    } else if selection == "Wi-Fi" {
-                        if model.wifiSSID.isEmpty { Text("Add viewing Wi-Fi in Sharing > Invite.").foregroundStyle(.secondary) }
-                        else if !model.viewingWiFiPasswordAvailable { Text("Password unavailable. Re-enter viewing Wi-Fi details in Invite.").foregroundStyle(.secondary) }
-                        else {
-                            VStack(spacing: 12) {
-                                Text("Join Wi-Fi").font(.headline)
-                                QRView(payload: QRCode.wifi(ssid: model.wifiSSID, password: model.wifiPassword), size: codeSize)
-                                Text(model.wifiSSID).font(.headline).textSelection(.enabled)
-                            }
-                        }
-                    } else {
-                        VStack(spacing: 12) {
-                            Text(model.title).font(.headline)
-                            if let url = model.viewingInvitation?.ipURL { QRView(payload: url.absoluteString, size: codeSize) }
-                            else { Text(model.viewingCodeStatus).foregroundStyle(.secondary) }
-                        }
-                    }
-                    if selection != "Wi-Fi", model.state.sharing, model.viewingInvitation == nil {
-                        Button("Choose Viewing Network…") { model.showViewingNetwork() }
-                            .buttonStyle(.link).padding(.top, 12)
-                    }
-                }.padding(20).frame(maxWidth: .infinity)
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Saved and printed viewing codes expire when sharing stops. Wi-Fi codes include any saved password.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if let problem { Text(problem).font(.caption).foregroundStyle(.orange) }
-                HStack {
-                    Button("Save PDF…") { export(printing: false) }
-                    Button("Print…") { export(printing: true) }
-                    Spacer()
-                }.disabled(!JoinCodeExporter.canExport(model: model, includeWiFi: selection != "Feed", includeFeed: selection != "Wi-Fi"))
-            }.padding(16)
-        }.background(Color(nsColor: .windowBackgroundColor))
-    }
-    private func export(printing: Bool) {
-        do {
-            let snapshot = try JoinCodeExporter.snapshot(model: model, includeWiFi: selection != "Feed", includeFeed: selection != "Wi-Fi")
-            problem = nil
-            if printing { try JoinCodeExporter.print(snapshot, model: model) }
-            else { try JoinCodeExporter.save(snapshot, model: model) }
-        } catch { problem = error.localizedDescription }
+        JoinCodesContent(model: model, inWindow: true, floating: $floating)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .onChange(of: floating) { _, value in setFloating(value) }
     }
 }
 
@@ -176,7 +118,7 @@ private struct FloatingJoinCodes: View {
 
         var errorDescription: String? {
             switch self {
-            case .passwordUnavailable: return "The Wi-Fi password is unavailable. Re-enter it in Invite before exporting."
+            case .passwordUnavailable: return "The Wi-Fi password is unavailable. Re-enter it in People before exporting."
             case .codeUnavailable: return "The selected code is unavailable. Check the viewing network or choose another code."
             case .codesChanged: return "The join codes changed while the dialog was open. Try again with the current codes."
             case .saveFailed: return "The codes could not be saved. Choose another location and try again."

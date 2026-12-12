@@ -27,6 +27,7 @@ struct MenuBarPanel: View {
             divider
             sources
             quickActions
+            if let result = model.menuBarFrameResult { frameResult(result) }
         }.padding(12).frame(width: MenuBarStyle.width)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0; fit() }
             .background(PanelWindowReader { panel = $0; fit() })
@@ -315,8 +316,10 @@ struct MenuBarPanel: View {
                           symbol: "pip", on: model.pipVisible, hint: "A small always-on-top picture. Closing it keeps monitoring.") { model.togglePiP() }
                 .disabled(model.preview == nil)
             Spacer(minLength: 0)
-            MenuBarToggle(title: "Save frame", symbol: "camera", on: false, hint: "Save the current picture as an image") { model.saveFrame() }
-                .disabled(!model.localReady)
+            // A save icon, so the camera keeps one meaning: attach a frame in chat.
+            MenuBarToggle(title: "Save local frame", symbol: "square.and.arrow.down", on: false,
+                          hint: "Save the local picture as an image. The result shows here.") { model.saveFrame(fromMenuBar: true) }
+                .disabled(model.setup == nil)
             Spacer(minLength: 0)
             MenuBarToggle(title: "Chat", symbol: "bubble.left.and.bubble.right.fill", on: false, badge: model.chatUnreadCount,
                           hint: model.chatUnreadCount > 0 ? "\(model.chatUnreadCount) unread · Show chat" : "Show chat") { show(.chat) }
@@ -329,6 +332,34 @@ struct MenuBarPanel: View {
                           on: model.copiedLink, onTint: SetbeamChrome.admit, hint: "Copy the viewing link") { model.copyLink() }
                 .disabled(model.viewingInvitation == nil)
         }
+    }
+
+    /// The Save local frame result, shown where the save started.
+    private func frameResult(_ result: FrameSaveResult) -> some View {
+        HStack(spacing: 8) {
+            switch result {
+            case .saved(let url):
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(SetbeamChrome.greenText).accessibilityHidden(true)
+                Text(url.lastPathComponent).font(.caption).lineLimit(1).truncationMode(.middle)
+                    .accessibilityLabel("Saved \(url.lastPathComponent)")
+                Spacer(minLength: 4)
+                Button("Show in Finder") { close(); NSWorkspace.shared.activateFileViewerSelecting([url]) }.controlSize(.small)
+            case .noPicture:
+                Image(systemName: "exclamationmark.circle").foregroundStyle(SetbeamChrome.amberText).accessibilityHidden(true)
+                Text("No picture to save yet").font(.caption)
+                Spacer(minLength: 4)
+                Button("Try Again") { model.saveFrame(fromMenuBar: true) }.controlSize(.small).disabled(!model.localReady)
+            case .writeFailed:
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+                Text("Couldn't write there").font(.caption)
+                Spacer(minLength: 4)
+                Button("Choose Another…") { model.saveFrame(fromMenuBar: true) }.controlSize(.small)
+            }
+            Button { model.menuBarFrameResult = nil } label: { Image(systemName: "xmark").font(.caption2) }
+                .buttonStyle(.plain).foregroundStyle(.secondary).help("Dismiss").accessibilityLabel("Dismiss save result")
+        }.padding(.horizontal, 10).frame(minHeight: 32)
+            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityElement(children: .contain).accessibilityLabel("Save local frame result")
     }
 
     // MARK: Navigation
