@@ -1,5 +1,33 @@
 # Setbeam status
 
+## Deep code review, 2026-12-12
+
+The [28-section review](reviews/2026-12-12-setbeam-code-review.md) covers
+`913400b`, including the macOS redesign since `617ab38`. It scores the
+checkout 81/100. This branch records findings and leaves app behavior unchanged.
+
+On this Mac, `scripts/check.sh` exited 0. Of 444 Swift cases, 435 passed and
+nine were opt-in skips. All 39 Python and 91 Node checks, the native bridge
+and all ten media probes passed. A separate `scripts/check-sharing-soak.sh 30`
+run used the existing redesign package's supervised helpers. Two headless
+Chrome viewers completed Hold, recovery from two stalls and Stop in 109.86 s
+including setup. No tracked media process remained. The receiver passed 122
+Python and 114 JVM tests. Offline Android lint reported six warnings and no
+errors.
+
+The separate collaboration browser script failed on an approval-off share
+with `locator.fill: Timeout 30000ms exceeded.` at the hidden `#join-name`
+field. A temporary copy opening the identity editor first passed all eight
+layouts. The checked-in script still needs both entry paths covered.
+
+With a three-second test delay in viewer settings, the outgoing preview
+advanced from 5 to 26 frames by 2.62 s after requesting Hold while the
+runtime still reported live. Confirmed Hold was silent in the normal probes.
+The Source Details editor also retained the previous stream address after a
+switch. Fix both, and verify Hold before New screen changes the desktop.
+The latter is a code-order finding. Native focus and permission transitions,
+new physical device tests and a new release install remain outside this run.
+
 ## macOS redesign implementation, 2026-12-05
 
 The checkout implements all 15 [redesign proposals](redesign-proposals.html).
